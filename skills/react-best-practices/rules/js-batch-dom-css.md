@@ -7,6 +7,14 @@ tags: javascript, dom, css, performance, reflow, layout-thrashing
 
 ## Avoid Layout Thrashing
 
+## Contents
+
+- Overview
+- Batched style writes vs. interleaved reads/writes
+- Batching writes then reads / reads then writes
+- Preferring CSS classes
+- React example and references
+
 Avoid interleaving style writes with layout reads. When you read a layout property (like `offsetWidth`, `getBoundingClientRect()`, or `getComputedStyle()`) between style changes, the browser is forced to trigger a synchronous reflow.
 
 **This is OK (browser batches style changes):**

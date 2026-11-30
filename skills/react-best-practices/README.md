@@ -2,6 +2,18 @@
 
 A structured repository for creating and maintaining React Best Practices optimized for agents and LLMs.
 
+## Contents
+
+- [Structure](#structure)
+- [Getting Started](#getting-started)
+- [Creating a New Rule](#creating-a-new-rule)
+- [Rule File Structure](#rule-file-structure)
+- [File Naming Convention](#file-naming-convention)
+- [Impact Levels](#impact-levels)
+- [Scripts](#scripts)
+- [Contributing](#contributing)
+- [Acknowledgments](#acknowledgments)
+
 ## Structure
 
 - `rules/` - Individual rule files (one per rule)

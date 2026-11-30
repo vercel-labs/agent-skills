@@ -7,6 +7,14 @@ tags: javascript, performance, idle, scheduling, analytics
 
 ## Defer Non-Critical Work with requestIdleCallback
 
+## Contents
+
+- Overview
+- Incorrect vs. correct scheduling
+- Timeout for required work
+- Chunking large tasks and browser fallback
+- When to use and when not to use
+
 **Impact: MEDIUM (keeps UI responsive during background tasks)**
 
 Use `requestIdleCallback()` to schedule non-critical work during browser idle periods. This keeps the main thread free for user interactions and animations, reducing jank and improving perceived performance.

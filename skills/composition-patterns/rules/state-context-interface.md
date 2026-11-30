@@ -7,6 +7,15 @@ tags: composition, context, state, typescript, dependency-injection
 
 ## Define Generic Context Interfaces for Dependency Injection
 
+## Contents
+
+- Overview
+- Incorrect (UI coupled to specific state implementation)
+- Correct (generic interface enables dependency injection)
+- Consuming the interface from UI components
+- Multiple providers implementing the same interface
+- Accessing state and actions outside visual boundaries
+
 Define a **generic interface** for your component context with three parts:
 `state`, `actions`, and `meta`. This interface is a contract that any provider
 can implement—enabling the same UI components to work with completely different

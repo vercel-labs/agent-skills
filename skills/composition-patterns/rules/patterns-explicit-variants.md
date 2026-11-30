@@ -7,6 +7,13 @@ tags: composition, variants, architecture
 
 ## Create Explicit Component Variants
 
+## Contents
+
+- Overview
+- Incorrect (one component, many modes)
+- Correct (explicit variants)
+- Implementation
+
 Instead of one component with many boolean props, create explicit variant
 components. Each variant composes the pieces it needs. The code documents
 itself.

@@ -7,6 +7,14 @@ tags: server, io, performance, next.js, route-handlers, og-image
 
 ## Hoist Static I/O to Module Level
 
+## Contents
+
+- Overview
+- OG image fonts and logos (module-level promises and sync fs)
+- Config and template files
+- When to use and when not to use
+- Fluid Compute vs. traditional serverless behavior
+
 **Impact: HIGH (avoids repeated file/network I/O per request)**
 
 When loading static assets (fonts, logos, images, config files) in route handlers or server functions, hoist the I/O operation to module level. Module-level code runs once when the module is first imported, not on every request. This eliminates redundant file system reads or network fetches that would otherwise run on every invocation.

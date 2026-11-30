@@ -79,9 +79,35 @@ export async function parseRuleFile(
   let afterCodeBlock = false
   let additionalText: string[] = []
   let hasCodeBlockForCurrentExample = false
+  let inContentsBlock = false
+  let seenContentsItem = false
 
   for (let i = titleLine + 1; i < ruleLines.length; i++) {
     const line = ruleLines[i]
+
+    // Skip per-file `## Contents` table of contents blocks so they aren't
+    // merged into the compiled AGENTS.md rule explanations.
+    if (!inCodeBlock) {
+      const trimmed = line.trim()
+      if (trimmed === '## Contents') {
+        inContentsBlock = true
+        seenContentsItem = false
+        continue
+      }
+      if (inContentsBlock) {
+        if (trimmed === '') {
+          if (seenContentsItem) {
+            inContentsBlock = false
+          }
+          continue
+        }
+        if (trimmed.startsWith('- ') || trimmed.startsWith('* ')) {
+          seenContentsItem = true
+          continue
+        }
+        inContentsBlock = false
+      }
+    }
 
     // Impact line
     if (line.includes('**Impact:')) {
