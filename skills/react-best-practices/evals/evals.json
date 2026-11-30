@@ -1,0 +1,45 @@
+{
+  "skill_name": "vercel-react-best-practices",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Optimize this Next.js App Router GET route handler: it sequentially awaits auth(), getFeatureFlag('beta') (only used when request.headers.get('x-preview') === '1'), fetchUser(session.userId), fetchNotifications(session.userId), fetchTeam(user.teamId), and finally awaits logAuditEvent(session.userId) before returning NextResponse.json().",
+      "expected_output": "Checks the synchronous x-preview header before calling getFeatureFlag, starts auth() and betaFlagPromise early without blocking user/notifications/team on betaFlagPromise (awaits session first, starts fetchUser/fetchNotifications/fetchTeam immediately, then awaits betaFlagPromise alongside them in Promise.all), and moves logAuditEvent into Next.js after().",
+      "files": [],
+      "expectations": [
+        "Evaluates the cheap synchronous x-preview header check before invoking getFeatureFlag('beta')",
+        "Starts auth() and (when preview) getFeatureFlag('beta') concurrently without blocking fetchUser/fetchNotifications/fetchTeam on getFeatureFlag('beta')",
+        "Runs fetchUser and fetchNotifications concurrently while chaining fetchTeam(user.teamId) off the user promise",
+        "Uses Next.js after() to execute logAuditEvent without delaying the HTTP response"
+      ],
+      "baseline_notes": "Observed in a baseline run without the skill: the model checked x-preview before getFeatureFlag, parallelized fetchUser/fetchNotifications/fetchTeam, and used after(), but introduced a waterfall by awaiting Promise.all([auth(), betaFlagPromise]) before starting fetchUser/fetchNotifications—making all user/team/notification fetches wait on the beta feature flag. With the skill (async-api-routes + async-dependencies), the model awaited only sessionPromise first and awaited betaFlagPromise in the final Promise.all alongside user, notifications, and team."
+    },
+    {
+      "id": 2,
+      "prompt": "Our Next.js dashboard has a large client bundle and slow /api/og responses. The page imports icons from 'lucide-react', statically imports a heavy <ChartEditor /> modal that only opens on button click, and /api/og reads Inter.ttf and logo.png inside the GET handler on every request. What should we change?",
+      "expected_output": "Eliminates barrel import overhead via direct imports or optimizePackageImports, lazy-loads ChartEditor with next/dynamic (and optionally preloads on hover/focus), avoids falsy && conditional rendering, and hoists static font and logo I/O promises to module level in /api/og so they load once per instance instead of per request.",
+      "files": [],
+      "expectations": [
+        "Addresses barrel-file import cost for lucide-react via direct imports or Next.js optimizePackageImports",
+        "Dynamically imports the heavy ChartEditor modal with next/dynamic instead of eager static bundling",
+        "Hoists the static font and logo reads/fetches in /api/og out of GET() to module level",
+        "Uses ternary conditional rendering instead of && when conditionally rendering the modal"
+      ],
+      "baseline_notes": "Observed in a baseline run without the skill: the model correctly recommended optimizePackageImports for lucide-react, next/dynamic for ChartEditor, and module-level promises in /api/og, but used {isOpen && <ChartEditor />} instead of explicit ternary rendering (rendering-conditional-render) and used readFile(join(process.cwd(), ...)) rather than bundler-analyzable new URL('./...', import.meta.url) for Edge/OG compatibility. With the skill, the model followed bundle-barrel-imports, bundle-dynamic-imports, server-hoist-static-io (using new URL(..., import.meta.url)), and ternary conditional rendering."
+    },
+    {
+      "id": 3,
+      "prompt": "Typing in our searchable React list feels laggy. Currently the component stores filteredItems in useState synced via useEffect, defines a Row component inside the parent function, passes default options={{ dense: false }} to a memoized child, and runs a resize effect that sets el.style.width, reads el.offsetWidth, then sets el.style.height. Refactor it for smooth performance.",
+      "expected_output": "Derives filteredItems during render instead of useState + useEffect, moves Row outside the parent component, hoists the default options object to a module constant, defers heavy filtering with useDeferredValue or startTransition, and eliminates layout thrashing by grouping style writes together before layout reads (or batching reads before writes / toggling CSS classes).",
+      "files": [],
+      "expectations": [
+        "Removes redundant filteredItems state + useEffect and derives filtered results during render",
+        "Extracts the inline Row component definition outside the parent component",
+        "Hoists the non-primitive default parameter/prop value outside the component so memoization is not broken on every render",
+        "Uses useDeferredValue or startTransition to keep search input typing responsive",
+        "Eliminates interleaved DOM style writes and layout reads (offsetWidth) to prevent forced synchronous reflows"
+      ],
+      "baseline_notes": "Observed in a baseline run without the skill: because the prompt enumerated each symptom, the baseline model fixed all five issues individually, but introduced a separate MemoizedSummary wrapper instead of applying the hoisted DEFAULT_OPTIONS directly on the memoized Row component and switched the resize hook to useLayoutEffect without calling out CSS-class-based styling (js-batch-dom-css) or stale-query visual feedback. With the skill, the model navigated directly to rerender-derived-state-no-effect, rerender-no-inline-components, rerender-memo-with-default-value, rerender-use-deferred-value, and js-batch-dom-css, applying DEFAULT_OPTIONS directly on memoized Row and batching writes cleanly."
+    }
+  ]
+}

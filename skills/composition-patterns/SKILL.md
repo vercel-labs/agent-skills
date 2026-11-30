@@ -42,31 +42,31 @@ Reference these guidelines when:
 
 ### 1. Component Architecture (HIGH)
 
-- `architecture-avoid-boolean-props` - Don't add boolean props to customize
+- [`architecture-avoid-boolean-props`](rules/architecture-avoid-boolean-props.md) - Don't add boolean props to customize
   behavior; use composition
-- `architecture-compound-components` - Structure complex components with shared
+- [`architecture-compound-components`](rules/architecture-compound-components.md) - Structure complex components with shared
   context
 
 ### 2. State Management (MEDIUM)
 
-- `state-decouple-implementation` - Provider is the only place that knows how
+- [`state-decouple-implementation`](rules/state-decouple-implementation.md) - Provider is the only place that knows how
   state is managed
-- `state-context-interface` - Define generic interface with state, actions, meta
+- [`state-context-interface`](rules/state-context-interface.md) - Define generic interface with state, actions, meta
   for dependency injection
-- `state-lift-state` - Move state into provider components for sibling access
+- [`state-lift-state`](rules/state-lift-state.md) - Move state into provider components for sibling access
 
 ### 3. Implementation Patterns (MEDIUM)
 
-- `patterns-explicit-variants` - Create explicit variant components instead of
+- [`patterns-explicit-variants`](rules/patterns-explicit-variants.md) - Create explicit variant components instead of
   boolean modes
-- `patterns-children-over-render-props` - Use children for composition instead
+- [`patterns-children-over-render-props`](rules/patterns-children-over-render-props.md) - Use children for composition instead
   of renderX props
 
 ### 4. React 19 APIs (MEDIUM)
 
 > **⚠️ React 19+ only.** Skip this section if using React 18 or earlier.
 
-- `react19-no-forwardref` - Don't use `forwardRef`; use `use()` instead of `useContext()`
+- [`react19-no-forwardref`](rules/react19-no-forwardref.md) - Don't use `forwardRef`; use `use()` instead of `useContext()`
 
 ## How to Use
 
@@ -86,4 +86,4 @@ Each rule file contains:
 
 ## Full Compiled Document
 
-For the complete guide with all rules expanded: `AGENTS.md`
+For the complete guide with all rules expanded: [`AGENTS.md`](AGENTS.md)

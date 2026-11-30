@@ -18,7 +18,7 @@ Composition patterns for building flexible, maintainable React components. Avoid
 
 ---
 
-## Table of Contents
+## Contents
 
 1. [Component Architecture](#1-component-architecture) — **HIGH**
    - 1.1 [Avoid Boolean Prop Proliferation](#11-avoid-boolean-prop-proliferation)

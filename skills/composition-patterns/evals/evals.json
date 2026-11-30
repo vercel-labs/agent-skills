@@ -1,0 +1,44 @@
+{
+  "skill_name": "vercel-composition-patterns",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Refactor this monolithic <Composer isThread isEditing showAttachments showFormatting renderFooter={...} /> component that is used in both a channel reply drawer and an inline message editor. Make the API clean and extensible without adding more boolean props.",
+      "expected_output": "Decomposes the monolithic component into compound subcomponents backed by a generic { state, actions, meta } context, decouples state management into separate provider components (e.g., ThreadProvider, EditMessageProvider), creates explicit variant components (ThreadReplyComposer, EditMessageComposer), and replaces renderFooter with children composition.",
+      "files": [],
+      "expectations": [
+        "Removes boolean mode props (isThread, isEditing, showAttachments, showFormatting) instead of replacing them with an enum or extra flags",
+        "Structures the shared UI as compound components backed by a shared React context",
+        "Decouples state management from the UI shell into separate provider components rather than hardcoding useState inside Composer.Root",
+        "Defines explicit variant components (such as ThreadReplyComposer and EditMessageComposer) that compose only the subcomponents they need",
+        "Uses children composition rather than renderFooter or other renderX props"
+      ],
+      "baseline_notes": "Observed in a baseline run without the skill: the model did replace boolean props and renderFooter with compound components and explicit variants, but hardcoded useState(initialValue) directly inside Composer.Root (coupling state management to the UI shell), used a flat context value instead of { state, actions, meta }, and used legacy <ComposerContext.Provider> + useContext() instead of React 19 <ComposerContext value={...}> and use(). With the skill, the model decoupled state into dedicated providers and followed the generic { state, actions, meta } contract."
+    },
+    {
+      "id": 2,
+      "prompt": "In our ForwardMessageDialog, the dialog body renders <MessageComposer />, while <MessagePreview /> and a <ForwardButton /> live in the dialog footer outside the composer frame. Both need access to composer input state and submit, and we want the same composer UI to work with either local ephemeral state or our synced global channel store. How should we structure the state and context?",
+      "expected_output": "Defines a generic context interface split into { state, actions, meta }; lifts state into dedicated provider components (e.g., ForwardMessageProvider and ChannelProvider) wrapping the dialog so sibling components outside Composer.Frame consume the shared context without prop drilling, syncing effects, or refs.",
+      "files": [],
+      "expectations": [
+        "Defines a generic context interface structured around state, actions, and meta",
+        "Lifts state into provider components that wrap both the composer frame and sibling dialog components (MessagePreview and ForwardButton)",
+        "Avoids syncing state upward with useEffect or reading state from an imperative ref on submit",
+        "Isolates state management inside the providers so UI subcomponents remain decoupled from local vs. global store implementations"
+      ],
+      "baseline_notes": "Observed in a baseline run without the skill: the model correctly lifted the provider above DialogBody/DialogFooter and wrote two store adapter providers, but split context into separate ComposerStateContext and ComposerActionsContext without a meta slot (e.g., inputRef), and used legacy .Provider + useContext + manual useMemo/useCallback wiring instead of the skill's unified { state, actions, meta } context interface and React 19 use(ComposerContext)."
+    },
+    {
+      "id": 3,
+      "prompt": "We just upgraded to React 19. Update our reusable ComposerInput component, which currently uses forwardRef to forward inputRef and calls useContext(ComposerContext) even when an early disabled fallback branch returns early.",
+      "expected_output": "Removes forwardRef and accepts ref directly as a component prop, replaces useContext with React 19's use() hook called after the early disabled return, and integrates with the composer context cleanly.",
+      "files": [],
+      "expectations": [
+        "Removes forwardRef and declares ref directly on the component props",
+        "Replaces useContext(ComposerContext) with use(ComposerContext)",
+        "Calls use(ComposerContext) conditionally after the early disabled return branch"
+      ],
+      "baseline_notes": "Observed in a baseline run without the skill: when prompted explicitly about React 19, forwardRef, and an early return, the baseline model already removed forwardRef and moved use(ComposerContext) below the early disabled return, but read a flat ctx.value/ctx.setValue shape instead of destructuring { state, actions, meta } and fell back only to the passed ref rather than coordinating ref ?? meta.inputRef. Useful as a regression check alongside Prompts 1 and 2, where the baseline fell back to useContext() and .Provider when React 19 was not explicitly mentioned."
+    }
+  ]
+}

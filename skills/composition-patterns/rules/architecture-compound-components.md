@@ -7,6 +7,13 @@ tags: composition, compound-components, architecture
 
 ## Use Compound Components
 
+## Contents
+
+- Overview
+- Incorrect (monolithic component with render props)
+- Correct (compound components with shared context)
+- Usage
+
 Structure complex components as compound components with a shared context. Each
 subcomponent accesses shared state via context, not props. Consumers compose the
 pieces they need.

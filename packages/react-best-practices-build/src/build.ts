@@ -27,6 +27,17 @@ function incrementVersion(version: string): string {
 }
 
 /**
+ * Rewrite rule-relative markdown links (e.g. `./foo.md`) so they resolve into
+ * `./rules/` when rule files are compiled into `AGENTS.md`.
+ */
+function rewriteRuleLinksForAgents(text: string): string {
+  return text.replace(
+    /(\[[^\]]+\]\()\.\/(?!rules\/)([^)\s]+\.md(?:#[^)\s]*)?)(\))/g,
+    '$1./rules/$2$3'
+  )
+}
+
+/**
  * Generate markdown from rules
  */
 function generateMarkdown(
@@ -53,7 +64,7 @@ function generateMarkdown(
   md += `## Abstract\n\n`
   md += `${metadata.abstract}\n\n`
   md += `---\n\n`
-  md += `## Table of Contents\n\n`
+  md += `## Contents\n\n`
 
   // Generate TOC
   sections.forEach((section) => {
@@ -89,7 +100,7 @@ function generateMarkdown(
       md += `**Impact: ${rule.impact}${
         rule.impactDescription ? ` (${rule.impactDescription})` : ''
       }**\n\n`
-      md += `${rule.explanation}\n\n`
+      md += `${rewriteRuleLinksForAgents(rule.explanation)}\n\n`
 
       rule.examples.forEach((example) => {
         if (example.description) {
@@ -104,13 +115,18 @@ function generateMarkdown(
           md += `\`\`\`\n\n`
         }
         if (example.additionalText) {
-          md += `${example.additionalText}\n\n`
+          md += `${rewriteRuleLinksForAgents(example.additionalText)}\n\n`
         }
       })
 
       if (rule.references && rule.references.length > 0) {
         md += `Reference: ${rule.references
-          .map((ref) => `[${ref}](${ref})`)
+          .map((ref) => {
+            const target = /^\.\/(?!rules\/)[^\s]+\.md(?:#[^\s]*)?$/.test(ref)
+              ? `./rules/${ref.slice(2)}`
+              : ref
+            return `[${target}](${target})`
+          })
           .join(', ')}\n\n`
       }
     })

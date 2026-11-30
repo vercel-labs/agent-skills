@@ -7,6 +7,12 @@ tags: composition, props, architecture
 
 ## Avoid Boolean Prop Proliferation
 
+## Contents
+
+- Overview
+- Incorrect (boolean props create exponential complexity)
+- Correct (composition eliminates conditionals)
+
 Don't add boolean props like `isThread`, `isEditing`, `isDMThread` to customize
 component behavior. Each boolean doubles possible states and creates
 unmaintainable conditional logic. Use composition instead.

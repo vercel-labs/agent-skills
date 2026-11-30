@@ -7,6 +7,13 @@ tags: composition, state, architecture
 
 ## Decouple State Management from UI
 
+## Contents
+
+- Overview
+- Incorrect (UI coupled to state implementation)
+- Correct (state management isolated in provider)
+- Swapping providers without changing UI
+
 The provider component should be the only place that knows how state is managed.
 UI components consume the context interface—they don't know if state comes from
 useState, Zustand, or a server sync.
