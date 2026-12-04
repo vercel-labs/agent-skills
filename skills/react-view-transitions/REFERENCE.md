@@ -5,7 +5,7 @@ Vercel Engineering
 
 > **Note:**
 > This standalone guide is compiled from `SKILL.md` and its reference files
-> for agents that consume a single `AGENTS.md` document. Edit the source
+> for agents that consume a single `REFERENCE.md` document. Edit the source
 > files, not this compiled copy.
 
 ---

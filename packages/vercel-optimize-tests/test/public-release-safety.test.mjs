@@ -47,7 +47,7 @@ test('public release safety: shipped source and fixtures avoid private-run artif
 test('public release safety: public docs do not imply project ID replaces linkage', async () => {
   const files = [
     join(SKILL_DIR, 'README.md'),
-    join(SKILL_DIR, 'AGENTS.md'),
+    join(SKILL_DIR, 'REFERENCE.md'),
     join(SKILL_DIR, 'SKILL.md'),
   ];
 
