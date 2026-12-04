@@ -39,7 +39,7 @@ mkdir -p .agents/skills
 cp -R <agent-skills-repo>/skills/vercel-optimize .agents/skills/
 ```
 
-Then add this to the project `REFERENCE.md`:
+Then add this to the project `AGENTS.md`:
 
 ```md
 When optimizing Vercel cost or performance, follow
