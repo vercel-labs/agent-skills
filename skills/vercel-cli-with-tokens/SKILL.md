@@ -260,8 +260,9 @@ vercel inspect <deployment-url>
 # View build logs (requires Vercel CLI v35+)
 vercel inspect <deployment-url> --logs
 
-# View runtime request logs (follows live by default; add --no-follow for a one-shot snapshot)
-vercel logs <deployment-url>
+# Query runtime logs for a deployment (returns the latest 100 records from the
+# last 30 minutes and exits; widen with --since 1h or --limit, team projects only)
+vercel logs --deployment <deployment-url> --scope <team-slug>
 ```
 
 ## Managing Domains
