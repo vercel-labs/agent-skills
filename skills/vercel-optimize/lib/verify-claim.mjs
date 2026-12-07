@@ -10,11 +10,20 @@ import { canonicalizeRoute } from './route-normalize.mjs';
 
 const execFileP = promisify(execFile);
 const cacheInvalidationFileCache = new Map();
+const literalPatternClaims = new Set(['pattern_count', 'pattern_exists', 'pattern_absent', 'repo_count']);
 
 // Bad inputs surface as `unsupported` — never throws.
 export async function verifyClaim(claim) {
   if (!claim || typeof claim !== 'object') {
     return { disposition: 'unverifiable', reason: 'claim is not an object' };
+  }
+  if (literalPatternClaims.has(claim.type)) {
+    if (typeof claim.pattern !== 'string' || claim.pattern.length === 0) {
+      return { disposition: 'unsupported', reason: 'claim requires a literal text pattern' };
+    }
+    if (/^\/.+\/[gimsu]*$/.test(claim.pattern)) {
+      return { disposition: 'unsupported', reason: 'regular expression patterns are unsupported' };
+    }
   }
   switch (claim.type) {
     case 'file_exists':                  return verifyFileExists(claim);
@@ -89,7 +98,7 @@ async function verifyFileExists(claim) {
 
 async function verifyPatternCount(claim) {
   const { file, pattern, expected } = claim;
-  if (!file || !pattern) return { disposition: 'unsupported', reason: 'pattern_count requires file + pattern' };
+  if (!file) return { disposition: 'unsupported', reason: 'pattern_count requires file' };
   let content;
   try { ({ content } = await readClaimFile(claim)); }
   catch { return { disposition: 'failed', reason: `cannot read ${file}` }; }
@@ -99,7 +108,7 @@ async function verifyPatternCount(claim) {
     return { disposition: 'unsupported', reason: 'pattern looks like a line number, not a pattern' };
   }
 
-  const re = compilePattern(pattern, 'g');
+  const re = new RegExp(escapeRegExp(pattern), 'g');
   const matches = content.match(re) ?? [];
   const actual = matches.length;
   return actual === expected
@@ -109,10 +118,10 @@ async function verifyPatternCount(claim) {
 
 async function verifyPatternExists(claim) {
   const { file, pattern } = claim;
-  if (!file || !pattern) return { disposition: 'unsupported', reason: 'pattern_exists requires file + pattern' };
+  if (!file) return { disposition: 'unsupported', reason: 'pattern_exists requires file' };
   try {
     const { content } = await readClaimFile(claim);
-    const found = compilePattern(pattern, '').test(content);
+    const found = content.includes(pattern);
     return { disposition: found ? 'verified' : 'failed', reason: found ? 'pattern present' : 'pattern not found' };
   } catch {
     return { disposition: 'failed', reason: `cannot read ${file}` };
@@ -121,10 +130,10 @@ async function verifyPatternExists(claim) {
 
 async function verifyPatternAbsent(claim) {
   const { file, pattern } = claim;
-  if (!file || !pattern) return { disposition: 'unsupported', reason: 'prose-of-absence: claim requires file + pattern to verify' };
+  if (!file) return { disposition: 'unsupported', reason: 'prose-of-absence: claim requires file to verify' };
   try {
     const { content } = await readClaimFile(claim);
-    const found = compilePattern(pattern, '').test(content);
+    const found = content.includes(pattern);
     return { disposition: !found ? 'verified' : 'failed', reason: !found ? 'pattern absent as claimed' : 'pattern present despite claim of absence' };
   } catch {
     return { disposition: 'failed', reason: `cannot read ${file}` };
@@ -151,13 +160,12 @@ async function verifyCodeSnippet(claim) {
 }
 
 async function verifyRepoCount({ pattern, expected, repoRoot = '.' }) {
-  if (!pattern || expected == null) return { disposition: 'unsupported', reason: 'repo_count requires pattern + expected' };
+  if (expected == null) return { disposition: 'unsupported', reason: 'repo_count requires expected' };
   let actual = 0;
-  const re = compilePattern(pattern, '');
   for await (const path of walkFiles(repoRoot)) {
     try {
       const content = await readFile(path, 'utf-8');
-      if (re.test(content)) actual++;
+      if (content.includes(pattern)) actual++;
     } catch {}
   }
   return actual === expected
@@ -1201,16 +1209,6 @@ function isCatchAllPlaceholder(segment) {
 
 function escapeRegExp(s) {
   return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-// Supports `/pattern/flags` literal-regex form OR plain escaped string. Caller flags merge with embedded flags via Set dedup.
-function compilePattern(pattern, flags) {
-  const m = pattern.match(/^\/(.+)\/([gimsu]*)$/);
-  if (m) {
-    const mergedFlags = [...new Set(((m[2] || '') + (flags || '')).split(''))].join('');
-    return new RegExp(m[1], mergedFlags);
-  }
-  return new RegExp(pattern.replace(/[.+^${}()|[\]\\?*]/g, '\\$&'), flags);
 }
 
 async function readClaimFile(claim) {

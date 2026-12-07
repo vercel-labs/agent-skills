@@ -86,6 +86,13 @@ test('renderCostCoverageMarkdown: emits a Coverage gaps subsection with table', 
   assert.doesNotMatch(md, /lib\/gates|CONTRIBUTING|one-file PR/);
 });
 
+test('renderCostCoverageMarkdown: keeps service names in a single table cell', () => {
+  const name = 'Add-on \\| service\r\nusage';
+  const coverage = computeCostCoverage({ services: [{ name, billedCost: 10 }] }, []);
+  const lines = renderCostCoverageMarkdown(coverage);
+  assert.ok(lines.some((line) => line.startsWith(String.raw`| Add-on \\\| service usage | $10.00 |`)));
+});
+
 test('renderCostCoverageMarkdown: empty when no actionable gaps above 1% share', () => {
   const usage = {
     services: [

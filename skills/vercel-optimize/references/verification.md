@@ -18,6 +18,8 @@ The contract: every numeric claim, file reference, code snippet, citation URL, a
 
 ## Claim types
 
+Use literal text for `pattern_count`, `pattern_exists`, `pattern_absent`, and `repo_count`. The verifier reports slash-delimited regular expressions as `unsupported`.
+
 The verifier extracts claims from `why`, `fix`, `currentBehavior`, `desiredBehavior`, and `verify` fields. Each matched claim runs through one of these handlers:
 
 | # | Claim type | Pattern in rec | Verification |

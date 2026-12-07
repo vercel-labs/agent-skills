@@ -78,6 +78,17 @@ function assertNoPublicInternals(md) {
   assert.doesNotMatch(md, /passRate|avgQuality|\bquality\b|sanitizer|\babstain(?:ed)?\b|\babstentions?\b|sub[- ]agent|debug/i);
 }
 
+test('renderReport: keeps service names in a single table cell', () => {
+  const name = 'Add-on \\| service\r\nusage';
+  const markdown = renderReport({
+    signals: {
+      ...baseSignals,
+      usage: { ...baseSignals.usage, services: [{ name, billedCost: 10 }] },
+    },
+  });
+  assert.ok(markdown.split('\n').includes(String.raw`| Add-on \\\| service usage | $10.00 |`));
+});
+
 test('renderReport: deterministic for same inputs (no timestamp)', () => {
   const args = {
     recommendations: [sampleRec],
