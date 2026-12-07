@@ -89,7 +89,9 @@ function generateMarkdown(
       md += `**Impact: ${rule.impact}${
         rule.impactDescription ? ` (${rule.impactDescription})` : ''
       }**\n\n`
-      md += `${rule.explanation}\n\n`
+      // Rule files link to siblings as ./name.md; in the compiled file they live under rules/
+      const siblingLink = /\]\(\.\/([^)/]+\.md)(#[^)]*)?\)/g
+      md += `${rule.explanation.replace(siblingLink, '](rules/$1$2)')}\n\n`
 
       rule.examples.forEach((example) => {
         if (example.description) {
@@ -104,7 +106,7 @@ function generateMarkdown(
           md += `\`\`\`\n\n`
         }
         if (example.additionalText) {
-          md += `${example.additionalText}\n\n`
+          md += `${example.additionalText.replace(siblingLink, '](rules/$1$2)')}\n\n`
         }
       })
 
