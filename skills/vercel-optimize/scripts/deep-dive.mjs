@@ -4,7 +4,7 @@
 // Byte-stable apart from totalWallMs; each CLI query is isolated.
 
 import { readFile } from 'node:fs/promises';
-import { queryMetric, readProjectJson, resolveCommandScope } from '../lib/vercel.mjs';
+import { normalizeSummary, queryMetric, readProjectJson, resolveCommandScope } from '../lib/vercel.mjs';
 import { specsForCandidate, mergeIntoEvidence, SCANNER_KINDS, TIME_WINDOW } from '../lib/deep-dive.mjs';
 
 const SCHEMA_VERSION = '1.0';
@@ -247,25 +247,18 @@ async function resolveDeepDiveCommandScope(merged, link) {
   });
 }
 
-// Reduce CLI response to {value} or {rows:[{value,...dims}]}. The per-metric
-// underscore field (e.g. vercel_function_invocation_count_sum) gets renamed
-// to `value` for compactness.
+// Reduce CLI response to {value} or {rows:[{value,...dims}]}. Delegates field
+// extraction to normalizeSummary (handles the CLI65 <metric>_count field for
+// *.count metrics queried as `count`) and rounds values for compactness.
 function normalizeResponse(data, spec) {
   if (!data || !Array.isArray(data.summary)) return { value: null };
-  const field = `${spec.metricId.replace(/\./g, '_')}_${spec.aggregation}`;
+  const rows = normalizeSummary(data, spec.metricId, spec.aggregation, spec.groupBy).map((row) => ({
+    ...row,
+    value: typeof row.value === 'number' ? round4(row.value) : null,
+  }));
   if (spec.groupBy.length === 0) {
-    const first = data.summary[0];
-    if (!first) return { value: null };
-    const v = first[field];
-    return { value: typeof v === 'number' ? round4(v) : null };
+    return { value: rows[0]?.value ?? null };
   }
-  const rows = data.summary.map((row) => {
-    const out = { value: typeof row[field] === 'number' ? round4(row[field]) : null };
-    for (const dim of spec.groupBy) {
-      if (row[dim] !== undefined) out[dim] = row[dim];
-    }
-    return out;
-  });
   return { rows };
 }
 

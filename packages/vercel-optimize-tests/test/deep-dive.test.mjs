@@ -18,6 +18,7 @@ import {
   TIME_WINDOW,
 } from '../../../skills/vercel-optimize/lib/deep-dive.mjs';
 import { gates } from '../../../skills/vercel-optimize/lib/gates/index.mjs';
+import { normalizeSummary } from '../../../skills/vercel-optimize/lib/vercel.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const FX = join(HERE, 'fixtures', 'real-cli-output', 'deep-dive');
@@ -186,7 +187,8 @@ test('mergeIntoEvidence: top-level scalar value=null surfaces as null', () => {
 });
 
 test('deep-dive: CLI fixture startTypeSplit round-trips through the runner-equivalent normalizer', async () => {
-  // Mirrors scripts/deep-dive.mjs without the CLI shell-out.
+  // scripts/deep-dive.mjs delegates to normalizeSummary; exercise that shared
+  // path directly without the CLI shell-out.
   const raw = JSON.parse(await readFile(join(FX, 'slow_route_startTypeSplit.json'), 'utf-8'));
   const spec = {
     id: 'startTypeSplit',
@@ -194,20 +196,23 @@ test('deep-dive: CLI fixture startTypeSplit round-trips through the runner-equiv
     aggregation: 'sum',
     groupBy: ['function_start_type'],
   };
-  const field = `${spec.metricId.replace(/\./g, '_')}_${spec.aggregation}`;
-  const rows = raw.summary.map((row) => {
-    const out = { value: row[field] };
-    for (const dim of spec.groupBy) {
-      if (row[dim] !== undefined) out[dim] = row[dim];
-    }
-    return out;
-  });
+  const rows = normalizeSummary(raw, spec.metricId, spec.aggregation, spec.groupBy);
   // Captured fixture-app values: hot=4893, cold=19, prewarmed=11.
   const hot = rows.find((r) => r.function_start_type === 'hot');
   const cold = rows.find((r) => r.function_start_type === 'cold');
   assert.ok(hot && cold);
   assert.equal(hot.value, 4893);
   assert.equal(cold.value, 19);
+
+  // CLI 65 shape: *.count queried as `count` emits <metric>_count, not _sum.
+  const cli65 = JSON.parse(JSON.stringify(raw));
+  for (const row of cli65.summary ?? []) {
+    row.vercel_function_invocation_count_count = row.vercel_function_invocation_count_sum;
+    delete row.vercel_function_invocation_count_sum;
+  }
+  const cli65Rows = normalizeSummary(cli65, spec.metricId, spec.aggregation, spec.groupBy);
+  assert.equal(cli65Rows.find((r) => r.function_start_type === 'hot')?.value, 4893);
+  assert.equal(cli65Rows.find((r) => r.function_start_type === 'cold')?.value, 19);
 });
 
 test('deep-dive: CLI fixture perDeployment surfaces the p95 split by deployment_id', async () => {
