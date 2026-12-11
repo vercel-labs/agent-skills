@@ -13,6 +13,8 @@ const HOST_LIMIT = 50;
 const DIM_LIMIT = 50;
 
 // CLI emits value under `<metric_id_with_underscores>_<aggregation>` (e.g. `vercel_request_count_sum`).
+// On CLI 65, *.count metrics are queried with `count` (see metricAggregationArg in lib/vercel.mjs)
+// and emit `<metric>_count`; normalizeSummary accepts both field names.
 function defaultNormalize(metricId, aggregation, groupBy) {
   return (resp) => ({ rows: normalizeSummary(resp, metricId, aggregation, groupBy) });
 }
