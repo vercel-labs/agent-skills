@@ -142,8 +142,10 @@ function globMatch(pattern, path) {
     pattern
       .replace(/[.+^$()|[\]\\]/g, '\\$&')
       .replace(/\{([^}]+)\}/g, (_, inner) => '(' + inner.split(',').join('|') + ')')
+      .replace(/\*\*\//g, '__GLOBSTAR_DIR__')
       .replace(/\*\*/g, '__GLOBSTAR__')
       .replace(/\*/g, '[^/]*')
+      .replace(/__GLOBSTAR_DIR__/g, '(?:.*/)?')
       .replace(/__GLOBSTAR__/g, '.*')
     + '$'
   );
