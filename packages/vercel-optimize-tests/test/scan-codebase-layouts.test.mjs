@@ -107,6 +107,24 @@ test('scan-codebase: enumerates Nuxt and Astro routes for supported-framework pr
   }
 });
 
+test('scan-codebase: detects disabled image optimization in a root Next config', async () => {
+  const scratch = await mkdtemp(join(tmpdir(), 'vercel-optimize-scan-'));
+  try {
+    const config = 'export default { images: { unoptimized: true } };\n';
+    await writeFile(join(scratch, 'next.config.mjs'), config);
+    await mkdir(join(scratch, 'apps', 'web'), { recursive: true });
+    await writeFile(join(scratch, 'apps', 'web', 'next.config.mjs'), config);
+
+    const { stdout } = await exec('node', [SCRIPT, scratch]);
+    const findings = JSON.parse(stdout).findings
+      .filter((finding) => finding.subtype === 'global-unoptimized')
+      .map((finding) => finding.file);
+    assert.deepEqual(findings, ['apps/web/next.config.mjs', 'next.config.mjs']);
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+});
+
 function assertRoute(routes, expected) {
   assert.ok(
     routes.some((r) =>
