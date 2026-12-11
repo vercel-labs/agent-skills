@@ -7,6 +7,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { QUERIES, TIME_WINDOW, normalizerFor } from '../../../skills/vercel-optimize/lib/queries.mjs';
+import { metricAggregationArg } from '../../../skills/vercel-optimize/lib/vercel.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const FX = join(HERE, 'fixtures', 'real-cli-output');
@@ -190,4 +191,46 @@ test('queries.normalizerFor: firewall summary surfaces both allow + challenge', 
 
 test('TIME_WINDOW is "14d"', () => {
   assert.equal(TIME_WINDOW, '14d');
+});
+
+// CLI 65 rejects `sum` for *.count metrics ("supported: count, unique") and
+// returns the value as <metric>_count. See vercel-labs/agent-skills#365.
+test('vercel.metricAggregationArg: sum on *.count metrics maps to count', () => {
+  assert.equal(metricAggregationArg('vercel.request.count', 'sum'), 'count');
+  assert.equal(metricAggregationArg('vercel.function_invocation.count', 'sum'), 'count');
+  assert.equal(metricAggregationArg('vercel.speed_insights_metric.count', 'sum'), 'count');
+  assert.equal(metricAggregationArg('vercel.firewall_action.count', 'sum'), 'count');
+});
+
+test('vercel.metricAggregationArg: non-count metrics and other aggregations pass through', () => {
+  assert.equal(metricAggregationArg('vercel.request.fdt_total_bytes', 'sum'), 'sum');
+  assert.equal(metricAggregationArg('vercel.request.count', 'p95'), 'p95');
+  assert.equal(metricAggregationArg('vercel.function_invocation.function_duration_ms', 'p95'), 'p95');
+  assert.equal(metricAggregationArg('vercel.request.count', undefined), undefined);
+});
+
+test('queries.normalizerFor: CLI65 _count response field yields values for a sum query', async () => {
+  const q = QUERIES.find((x) => x.id === 'requestsByRouteCache');
+  const fx = await loadFixture(q.id);
+  const cli65 = JSON.parse(JSON.stringify(fx));
+  for (const row of cli65.summary ?? []) {
+    row.vercel_request_count_count = row.vercel_request_count_sum;
+    delete row.vercel_request_count_sum;
+  }
+  const { rows } = normalizerFor(q)(cli65);
+  assert.ok(rows.length > 0, 'rows non-empty from _count field');
+  for (const r of rows) assert.equal(typeof r.value, 'number', 'value is number from _count field');
+});
+
+test('queries.normalizerFor: fnStartTypeByRoute reads the CLI65 _count field', async () => {
+  const q = QUERIES.find((x) => x.id === 'fnStartTypeByRoute');
+  const fx = await loadFixture(q.id);
+  const cli65 = JSON.parse(JSON.stringify(fx));
+  for (const row of cli65.summary ?? []) {
+    row.vercel_function_invocation_count_count = row.vercel_function_invocation_count_sum;
+    delete row.vercel_function_invocation_count_sum;
+  }
+  const { rows } = normalizerFor(q)(cli65);
+  assert.ok(rows.length > 0, 'rows non-empty from _count field');
+  for (const r of rows) assert.equal(typeof r.total, 'number', 'cold-start total is number');
 });

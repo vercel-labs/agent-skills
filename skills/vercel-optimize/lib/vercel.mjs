@@ -492,10 +492,19 @@ export function classifyObservabilityPlusConfiguration(result, { projectId } = {
   };
 }
 
+// CLI 65 rejects `sum` for *.count metrics ("supported: count, unique") and
+// returns the value under <metric>_count. Aggregation support comes from the
+// live metrics catalog, so send `count` for those metrics.
+export function metricAggregationArg(metricId, aggregation) {
+  if (aggregation === 'sum' && typeof metricId === 'string' && metricId.endsWith('.count')) return 'count';
+  return aggregation;
+}
+
 // Returns `{ok, ...}`. CLI summary defaults to top 10 groups under --group-by; widen via opts.limit.
 export async function queryMetric(metricId, opts = {}) {
   const args = ['metrics', metricId, '--format', 'json'];
-  if (opts.aggregation) args.push('-a', opts.aggregation);
+  const aggregation = metricAggregationArg(metricId, opts.aggregation);
+  if (aggregation) args.push('-a', aggregation);
   for (const dim of opts.groupBy ?? []) args.push('--group-by', dim);
   if (opts.filter) args.push('-f', opts.filter);
   if (opts.since) args.push('--since', opts.since);
@@ -850,12 +859,16 @@ function scopedArgs(args, scope) {
 }
 
 // CLI summary field is `<metric_id_with_underscores>_<aggregation>` (e.g. `vercel_request_count_sum`).
+// *.count metrics queried as `count` on CLI 65 emit `<metric>_count` instead; accept it for `sum`.
 export function normalizeSummary(metricResponse, metricId, aggregation, groupBy = []) {
   if (!metricResponse || metricResponse.error) return [];
-  const field = `${metricId.replace(/\./g, '_')}_${aggregation}`;
+  const base = metricId.replace(/\./g, '_');
+  const field = `${base}_${aggregation}`;
+  const countField =
+    aggregation === 'sum' && metricId.endsWith('.count') ? `${base}_count` : null;
   const rows = Array.isArray(metricResponse.summary) ? metricResponse.summary : [];
   return rows.map((row) => {
-    const out = { value: row[field] ?? null };
+    const out = { value: row[field] ?? (countField ? row[countField] : null) ?? null };
     for (const dim of groupBy) {
       if (row[dim] !== undefined) out[dim] = row[dim];
     }
