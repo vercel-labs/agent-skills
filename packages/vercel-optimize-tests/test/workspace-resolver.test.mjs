@@ -155,6 +155,15 @@ test('buildResolver: wildcard exports key fills in *', async () => {
   assert.equal(out, join(scratch, 'packages', 'content-kit', 'lib', 'utilities', 'event-for-hero.ts'));
 });
 
+test('buildResolver: preserves dollar signs in wildcard captures', async () => {
+  const resolve = buildResolver(await listWorkspacePackages(scratch));
+  const filename = 'currency-$&';
+  assert.equal(
+    resolve(`@acme/content-kit/utilities/${filename}`),
+    join(scratch, 'packages', 'content-kit', 'lib', 'utilities', `${filename}.ts`),
+  );
+});
+
 test('buildResolver: conditional-exports object (import/default) resolves', async () => {
   const pkgs = await listWorkspacePackages(scratch);
   const resolve = buildResolver(pkgs);

@@ -1221,6 +1221,33 @@ test('verifyClaim: pattern_count succeeds on exact match', async () => {
   assert.equal(r.disposition, 'verified', `reason=${r.reason}, actual=${r.actual}`);
 });
 
+test('verifyClaim: matches literal punctuation in file and repository searches', async () => {
+  const file = 'lib/grade-recommendation.mjs';
+  const pattern = 'applyQualityFloor(recs,';
+  for (const [type, expected, disposition] of [
+    ['pattern_count', 1, 'verified'],
+    ['pattern_exists', undefined, 'verified'],
+    ['pattern_absent', undefined, 'failed'],
+    ['repo_count', 1, 'verified'],
+  ]) {
+    const result = await verifyClaim({ type, file, pattern, expected, repoRoot: SKILL_ROOT });
+    assert.equal(result.disposition, disposition, `${type}: ${result.reason}`);
+  }
+});
+
+test('verifyClaim: reports slash-delimited regex patterns as unsupported', async () => {
+  for (const type of ['pattern_count', 'pattern_exists', 'pattern_absent', 'repo_count']) {
+    const result = await verifyClaim({
+      type,
+      file: 'lib/grade-recommendation.mjs',
+      pattern: '/export function/i',
+      expected: 2,
+      repoRoot: SKILL_ROOT,
+    });
+    assert.equal(result.disposition, 'unsupported', type);
+  }
+});
+
 test('verifyClaim: line-number-as-count is unsupported (not failed)', async () => {
   const r = await verifyClaim({
     type: 'pattern_count',
