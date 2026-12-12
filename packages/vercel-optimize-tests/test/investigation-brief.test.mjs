@@ -88,6 +88,19 @@ test('resolveFiles: uses trailing dynamic partial match when scanner route has o
   );
 });
 
+test('resolveFiles: a catch-all covering the full path beats a partial dynamic match', () => {
+  const signals = {
+    codebase: {
+      routes: [
+        { routePath: '/docs/[page]', file: 'app/docs/[page]/page.tsx', type: 'page' },
+        { routePath: '/[...slug]', file: 'app/[...slug]/page.tsx', type: 'page' },
+      ],
+    },
+  };
+  assert.deepEqual(resolveFiles({ route: '/docs/guides/setup' }, signals), ['app/[...slug]/page.tsx']);
+  assert.deepEqual(resolveFiles({ route: '/docs/guides' }, signals), ['app/docs/[page]/page.tsx']);
+});
+
 test('resolveFiles: exact dynamic route beats partial descendant match', () => {
   const signals = {
     stack: baseStack,
