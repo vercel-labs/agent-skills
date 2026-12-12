@@ -142,7 +142,10 @@ function trailingSingleDynamicPartialScore(rTokens, mTokens, ri, mi, literals, d
   const lastRouteToken = rTokens[ri - 1];
   const lastMetricToken = mTokens[mi - 1];
   if (!isSingleDynamicPlaceholder(lastRouteToken) && !isSingleDynamicPlaceholder(lastMetricToken)) return 0;
-  return literals * 10 + dynamicMatches;
+  // Partial matches are fallbacks. Preserve their relative order below the
+  // minimum full match score of 1 (a root catch-all).
+  const score = literals * 10 + dynamicMatches;
+  return score / (score + 1);
 }
 
 function uniq(xs) { return Array.from(new Set(xs)); }
