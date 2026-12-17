@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Build script to compile individual rule files into AGENTS.md
+ * Build script to compile individual rule files into REFERENCE.md
  */
 
 import { readdir, readFile, writeFile } from 'fs/promises'
@@ -280,7 +280,7 @@ async function buildSkill(skillConfig: SkillConfig) {
   await writeFile(skillConfig.outputFile, markdown, 'utf-8')
 
   console.log(
-    `  ✓ Built AGENTS.md with ${sections.length} sections and ${ruleData.length} rules`
+    `  ✓ Built REFERENCE.md with ${sections.length} sections and ${ruleData.length} rules`
   )
 }
 
@@ -289,7 +289,7 @@ async function buildSkill(skillConfig: SkillConfig) {
  */
 async function build() {
   try {
-    console.log('Building AGENTS.md from rules...')
+    console.log('Building REFERENCE.md from rules...')
 
     if (buildAll) {
       // Build all skills
