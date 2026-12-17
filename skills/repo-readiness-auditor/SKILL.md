@@ -50,6 +50,7 @@ Scan the project root for marker files to auto-detect the tech stack(s):
 | Marker File | Tech Stack |
 |---|---|
 | `package.json` | Node.js / JavaScript / TypeScript |
+| `@modelcontextprotocol/sdk` (in package.json) or `mcp` (in pyproject/requirements) | MCP Server |
 | `requirements.txt`, `pyproject.toml`, `setup.py`, `Pipfile` | Python |
 | `manage.py`, `settings.py` | Django |
 | `app.py` + `flask` imports | Flask |
@@ -128,7 +129,7 @@ Scan for and classify these files using the table below:
 | `mcp_config.json` | Gemini CLI | 🚫 Gitignore | Contains local MCP server paths/tokens |
 | `.gemini/` | Gemini CLI | 🚫 Gitignore | Local Gemini state and settings |
 
-**2026 Best Practices for Agent Config Files** (per ETH Zurich research):
+**2026 Best Practices for Agent Config Files** (per ETH Zurich research, [arXiv:2602.11988](https://arxiv.org/abs/2602.11988)):
 - Keep agent instruction files (AGENTS.md, CLAUDE.md) **under 300 lines**
 - Use **progressive disclosure**: put detailed rules in subdirectories, not root
 - **Specify tools explicitly** (e.g., "use `uv` not `pip`") for better compliance
@@ -282,6 +283,44 @@ If the project contains a root `SKILL.md` or a `skills/` directory, it is an **A
 4. **Community Files**: Skills must be open-source friendly. Expect `CONTRIBUTING.md` and `CODE_OF_CONDUCT.md`.
 5. **GitHub Best Practices**: Because skills instruct AI agents, they MUST have an `AGENTS.md`. They should also have `.github/workflows/` (ideally for skill validation), `CODEOWNERS`, and `SECURITY.md`.
 
+### Step 9: MCP Server Standards Audit (Conditional)
+
+If the project is detected as a Model Context Protocol (MCP) Server (via Step 1), you must ensure it adheres to secure protocol transport specifications.
+
+1. **Read Reference**: Load `references/mcp-standards.md` to get the strict auditing requirements.
+2. **Audit Transport & Security**: Verify it handles DNS rebinding (if SSE), session IDs, and keeps credentials completely server-side.
+3. **Audit Modularity**: Ensure it separates tools, resources, and prompts into distinct modules.
+4. **Audit Documentation**: The `README.md` must list exposed tools and clarify transport (stdio vs SSE).
+
+### Step 10: CI/CD & Security Operations Audit
+
+Modern repositories must automate security and dependency updates.
+1. **GitHub Actions Security**: If `.github/workflows/` exists, scan the YAML files:
+   - Check if `permissions: contents: read` is explicitly set (preventing default write access).
+   - Flag if `pull_request_target` is used alongside `actions/checkout` (High Security Risk - PwnRequests).
+2. **Dependency Automation**: 
+   - Check for the existence of `.github/dependabot.yml` or `renovate.json`.
+   - If missing, flag as a 🟡 Warning.
+
+### Step 11: Auto-Remediation (Fix-It Mode)
+
+If the user explicitly asks you to "fix issues", "run remediation", "make it ready", or if they approve your audit suggestions, you must **actively fix the repository** using your tool-calling capabilities.
+
+1. **Scaffold Missing Files**: Use the standard templates provided in `references/templates/`:
+   - `references/templates/SECURITY.md` -> copy to project root
+   - `references/templates/CODE_OF_CONDUCT.md` -> copy to project root
+   - `references/templates/dependabot.yml` -> copy to `.github/dependabot.yml`
+   - `references/templates/github-actions-oidc.yml` -> copy to `.github/workflows/` if the project deploys to a cloud provider
+2. **Configure `CODEOWNERS` (Dynamic Generation)**: If missing, scaffold `.github/CODEOWNERS`.
+   - **CRITICAL**: Do NOT use placeholder organizations (like `@github-org/maintainers`).
+   - If the project belongs to a personal account (e.g. `@Abderraouf-yt`), assign `*` to that exact username.
+   - If the project belongs to a GitHub Organization, dynamically analyze the project requirements and prompt the user for the actual frontend/backend/security team handles to use.
+3. **Generate `.gitignore`**: If missing, write the aggregated patterns from `references/gitignore-patterns.md` to `.gitignore`.
+4. **Draft Documentation**: Write a basic `README.md` or `CONTRIBUTING.md` if they are completely missing.
+5. **Commit Fixes**: Use your shell tool (`run_command`) to execute `git add .` and `git commit -m "chore: auto-remediate repository structure and add community standards"`.
+6. **Finalization Handoff**: Once the commit succeeds, report back with:
+   > *"The auto-remediation is complete and committed locally. Review the diff, then push the branch or open a pull request to sync these standards to your remote repository."*
+
 ---
 
 ## 🌐 Remote Audit Mode (GitHub MCP Server)
@@ -319,6 +358,9 @@ Each local audit step maps to GitHub MCP tools as follows:
 | **Step 5**: Documentation | `find_by_name` | `get_file_contents(owner, repo, "README.md")`, `"LICENSE"`, etc. |
 | **Step 6**: Project structure | `list_dir`, `find_by_name` | `get_file_contents(owner, repo, "src/")` — recurse dirs |
 | **Step 7**: Secrets scan | `grep_search` | `search_code(q: "AKIA repo:{owner}/{repo}")` |
+| **Step 8**: AI Agent Skill audit | `view_file` | `get_file_contents(owner, repo, "SKILL.md")`, `search_code(q: "path:skills repo:{owner}/{repo}")` |
+| **Step 9**: MCP Server audit | `grep_search`, `view_file` | `search_code(q: "@modelcontextprotocol/sdk repo:{owner}/{repo}")` |
+| **Step 10**: CI/CD & Actions security | `grep_search`, `view_file` | `get_file_contents(owner, repo, ".github/workflows")`, `search_code(q: "pull_request_target repo:{owner}/{repo}")` |
 
 ### Remote Secrets Scanning via search_code
 
@@ -392,9 +434,26 @@ ALWAYS use this exact template when delivering the audit:
 ## 🟢 Passed Checks
 (What the project does well)
 
+## 🏆 Repository Grade: [A-F]
+(Overall readiness score based on security and hygiene)
+
+## 🛡️ Remediation & Prevention
+- **IMMEDIATE RECOVERY**: If secrets were found, follow the [Remediation Guide](references/remediation-guide.md).
+- **FUTURE PREVENTION**: Install the pre-commit hook to block secret leaks locally:
+  ```bash
+  ./scripts/setup-pre-commit.sh
+  ```
+
 ## 🧠 Skill Ecosystem Compliance
 *(Only include this section if it is an AI Agent Skill repo)*
 (Report on YAML frontmatter, context bloat, `skills.sh` alignment, and `AGENTS.md` presence)
+
+## 🔌 MCP Server Compliance
+*(Only include this section if it is an MCP Server)*
+(Report on stdio/SSE configuration, modularity of tools/resources, documentation of exposed endpoints, and SDK conformance testing)
+
+## 🛡️ CI/CD & SecOps
+(Report on workflow permissions and the presence of dependabot/renovate. If dependabot is missing, recommend auto-remediation.)
 
 ## 📋 Recommended .gitignore
 (Complete .gitignore content if current one is missing or incomplete)
@@ -402,9 +461,11 @@ ALWAYS use this exact template when delivering the audit:
 ## 🗂️ Suggested Structure
 (If the project layout needs reorganization, show the ideal tree)
 
-## ✅ Action Items
+## ✅ Action Items & Auto-Remediation
 1. [Specific action with exact file paths]
 2. [Next action...]
+
+> **💡 Auto-Remediation Available:** "I can automatically fix these issues by generating securely-configured GitHub Actions, `dependabot.yml`, `SECURITY.md`, and community templates. Shall I run the remediation?"
 ```
 
 ## Important Guidelines

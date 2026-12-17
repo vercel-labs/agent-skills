@@ -327,3 +327,72 @@ build/
 .flutter-plugins-dependencies
 *.iml
 ```
+
+---
+
+## MCP Server
+
+```gitignore
+# MCP project-scoped configuration (may contain tokens, local server paths)
+# Claude Code uses .mcp.json at project root for bundled servers
+.mcp.json
+
+# General MCP config (Laravel Boost, standalone servers)
+mcp.json
+
+# Wildcard for custom-named MCP configs (e.g., my-server.mcp.json)
+*.mcp.json
+
+# VS Code MCP configuration
+.vscode/mcp.json
+
+# --- Major AI Coding Assistants & IDEs ---
+
+# Gemini CLI
+.gemini/
+mcp_config.json
+
+# Antigravity IDE
+.antigravity/
+
+# OpenCode
+opencode.json
+
+# Qwen CLI
+.qwen/
+
+# Cursor, Roo Code, Cline, Claude Desktop
+claude_desktop_config.json
+.cursor/mcp.json
+cline_mcp_settings.json
+roo_mcp_settings.json
+
+# Windsurf (Codeium)
+.codeium/
+
+# Continue.dev
+.continue/
+
+# Zed
+.zed/
+zed_mcp.json
+
+# Sourcegraph Cody
+.cody/
+
+# Generic MCP configs (catchall for others)
+mcp.json
+.mcp.json
+
+# --- Environment & Runtime ---
+.mcp/
+mcp-sessions/
+
+# Transport state & logs
+.mcp-state/
+*.mcp.log
+
+# Docker runtime (if containerized MCP server)
+.docker/
+docker-compose.override.yml
+```
