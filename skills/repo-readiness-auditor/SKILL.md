@@ -386,7 +386,7 @@ search_code(q: "API_KEY repo:{owner}/{repo}")             # Generic API keys
 
 1. **List repos**: `search_repositories(query: "user:{username}")` or take
    `owner/repo` from user input
-2. **For each repo**, run Steps 1–7 using the remote tool mapping above
+2. **For each repo**, run Steps 1–10 using the remote tool mapping above
 3. **Generate the same audit report format** as Local Mode
 4. **Additional remote-only checks**:
    - Does the repo have a description set?
