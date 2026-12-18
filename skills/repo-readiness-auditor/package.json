@@ -1,0 +1,53 @@
+{
+  "name": "repo-readiness-auditor",
+  "version": "2.0.1",
+  "description": "Deterministic readiness audit for AI-era repositories: leaked secrets, workflow permissions, .gitignore coverage, AGENTS.md hygiene, MCP-server and skill-repo conformity. CLI + GitHub Action + agent skill.",
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "repo-readiness-auditor": "bin/rra.mjs",
+    "rra": "bin/rra.mjs"
+  },
+  "exports": {
+    ".": "./src/index.mjs"
+  },
+  "files": [
+    "bin",
+    "src",
+    "action.yml",
+    "SKILL.md",
+    "references",
+    "scripts",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "keywords": [
+    "audit",
+    "repo",
+    "repository",
+    "secrets",
+    "github-actions",
+    "ai-agents",
+    "agents-md",
+    "mcp",
+    "skill",
+    "cli"
+  ],
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "audit": "node bin/rra.mjs .",
+    "prepublishOnly": "node --test tests/*.test.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Abderraouf-yt/repo-readiness-auditor.git"
+  },
+  "homepage": "https://github.com/Abderraouf-yt/repo-readiness-auditor#readme",
+  "bugs": {
+    "url": "https://github.com/Abderraouf-yt/repo-readiness-auditor/issues"
+  }
+}
