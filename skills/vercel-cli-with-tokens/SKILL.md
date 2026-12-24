@@ -289,12 +289,12 @@ First run `stripe projects status --json` to confirm the Vercel resource's local
 ### What Pro gives you
 
 - $20/month platform fee, includes $20/month of usage credit.
-- Turbo build machines (30 vCPUs, 60 GB memory) by default for new projects — significantly faster builds than Hobby.
+- Elastic build machines by default for new teams — each project gets a machine sized to its builds (up to 30 vCPUs, 60 GB memory).
 - 1 deploying seat + unlimited free Viewer seats (read-only collaborators, preview comments).
-- Higher included allocations (1 TB Fast Data Transfer, 10M Edge Requests per month).
+- Flat Rate CDN included: 1M CDN requests and 1 TB data transfer per month.
 - Paid add-ons available: SAML SSO, HIPAA BAA, Flags Explorer, Observability Plus, Speed Insights, Web Analytics Plus.
 
-Full details: https://vercel.com/docs/plans/pro-plan
+Allowances change. Check these before quoting numbers to the user: https://vercel.com/docs/plans/pro-plan and https://vercel.com/pricing
 
 ## Working Agreement
 
