@@ -76,10 +76,28 @@ test('public release safety: docs library uses verified current URLs', async () 
     'https://vercel.com/docs/security/bot-protection',
     'https://vercel.com/docs/limits/limits-and-quotas',
     'https://nextjs.org/docs/app/api-reference/functions/dynamic',
+    'https://kit.svelte.dev/docs/migrating',
   ];
 
   for (const url of staleUrls) {
     assert.doesNotMatch(text, new RegExp(escapeRegExp(url)), url);
+  }
+});
+
+test('public release safety: skill references avoid retired documentation URLs', async () => {
+  const files = (await listFiles(join(ROOT, 'skills')))
+    .filter((file) => /\.(?:md|json)$/.test(file));
+  const staleUrls = [
+    'https://legendapp.com/open-source/list/api/props/#getitemtype-v2',
+    'https://legendapp.com/open-source/legend-list',
+    'https://nextjs.org/docs/app/api-reference/config/next-config-js/viewTransition',
+  ];
+
+  for (const file of files) {
+    const text = await readFile(file, 'utf8');
+    for (const url of staleUrls) {
+      assert.doesNotMatch(text, new RegExp(escapeRegExp(url)), `${file}: ${url}`);
+    }
   }
 });
 

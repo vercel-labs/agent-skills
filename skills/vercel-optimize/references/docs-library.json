@@ -1,7 +1,7 @@
 {
   "$schema": "Curated documentation allow-list for the vercel-optimize skill. Entries are version-aware via applicableFrameworks (semver). The recommender prompt receives only the subset valid for the user's stack. Citations outside this allow-list are stripped by the unknown-citation sanitizer.",
   "version": "1.1.1",
-  "lastVerified": "2026-05-26",
+  "lastVerified": "2026-12-25",
   "schemaVersion": "1.0",
   "applicableFrameworksSyntax": "Semver-style. '*' = any framework. 'next@*' = any Next.js. 'next@14' = Next 14.x. 'next@>=15.0.0' = Next 15+. Multiple via '||': 'next@14 || next@>=15.0.0'.",
   "urls": [
@@ -516,7 +516,7 @@
       "applicableFrameworks": ["sveltekit@*"]
     },
     {
-      "url": "https://kit.svelte.dev/docs/migrating",
+      "url": "https://svelte.dev/docs/kit/migrating-to-sveltekit-2",
       "topic": "SvelteKit migration guides — for users on older majors who may not have ISR / per-route prerender",
       "appliesTo": [],
       "applicableFrameworks": ["sveltekit@*"]
