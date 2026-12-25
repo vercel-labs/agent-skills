@@ -101,4 +101,4 @@ function Feed({ items }: { items: FeedItem[] }) {
 ```
 
 Reference:
-[LegendList getItemType](https://legendapp.com/open-source/list/api/props/#getitemtype-v2)
+[LegendList getItemType](https://www.legendapp.com/open-source/list/v3/api/#getitemtype)

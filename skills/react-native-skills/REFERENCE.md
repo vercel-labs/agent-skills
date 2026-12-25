@@ -758,7 +758,7 @@ into separate recycling pools so a message component never gets recycled into an
 
 image component.
 
-[LegendList getItemType](https://legendapp.com/open-source/list/api/props/#getitemtype-v2)
+[LegendList getItemType](https://www.legendapp.com/open-source/list/v3/api/#getitemtype)
 
 **Incorrect: single component with conditionals**
 
@@ -2892,6 +2892,6 @@ native app.
 3. [https://docs.swmansion.com/react-native-reanimated](https://docs.swmansion.com/react-native-reanimated)
 4. [https://docs.swmansion.com/react-native-gesture-handler](https://docs.swmansion.com/react-native-gesture-handler)
 5. [https://docs.expo.dev](https://docs.expo.dev)
-6. [https://legendapp.com/open-source/legend-list](https://legendapp.com/open-source/legend-list)
+6. [https://www.legendapp.com/open-source/list/](https://www.legendapp.com/open-source/list/)
 7. [https://github.com/nandorojo/galeria](https://github.com/nandorojo/galeria)
 8. [https://zeego.dev](https://zeego.dev)
