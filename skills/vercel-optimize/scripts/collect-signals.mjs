@@ -8,9 +8,9 @@ import {
   checkAuth,
   resolveProjectId,
   resolveCommandScope,
-  hasObservabilityPlus,
   checkObservabilityPlusConfiguration,
-  getMetricsSchema,
+  classifyScopeError,
+  probeMetricsSchema,
   getProjectConfig,
   getAccountPlan,
   getContract,
@@ -21,7 +21,7 @@ import {
   detectStack,
   redactSensitiveText,
 } from '../lib/vercel.mjs';
-import { formatCost, isPreCreditUsage } from '../lib/cost-coverage.mjs';
+import { formatCost, isPreCreditUsage, usageCostTotal, usageCostUnit } from '../lib/cost-coverage.mjs';
 import { classifyFrameworkSupport } from '../lib/framework-support.mjs';
 import { QUERIES, TIME_WINDOW, normalizerFor } from '../lib/queries.mjs';
 
@@ -146,14 +146,21 @@ async function main() {
   });
   log(`observabilityPlusPreflight=${observabilityPlusConfig.access === true ? 'enabled' : observabilityPlusConfig.blocker ?? 'unknown'} (${observabilityPlusConfig.source})`);
 
-  let oplus = observabilityPlusConfig.access === true;
-  if (observabilityPlusConfig.access == null) {
-    log('Observability Plus configuration preflight inconclusive; falling back to metrics schema probe…');
-    oplus = await hasObservabilityPlus(scope);
+  let schema = null;
+  let oplus = false;
+  let oplusDiag = null;
+  const { access, blocker, detail } = observabilityPlusConfig;
+  if (access === false || classifyScopeError(blocker)) {
+    oplusDiag = { usable: false, blocker, detail };
+  } else {
+    const probe = await probeMetricsSchema(scope);
+    const scopeError = classifyScopeError(probe.code);
+    if (scopeError) oplusDiag = { usable: false, ...scopeError };
+    schema = probe.data ?? null;
+    oplus = !scopeError && (access === true || probe.ok);
   }
   log(`observabilityPlus=${oplus}`);
 
-  const schema = oplus ? await getMetricsSchema(scope) : null;
   if (oplus && schema) {
     const count = Array.isArray(schema) ? schema.length : (schema.metrics?.length ?? 0);
     log(`metric catalog: ${count} metrics available`);
@@ -188,17 +195,9 @@ async function main() {
     log('skipping metric queries (Observability Plus preflight did not confirm access)');
   }
 
-  let oplusDiag = observabilityPlusConfig.access === false
-    ? {
-        usable: false,
-        blocker: observabilityPlusConfig.blocker,
-        detail: observabilityPlusConfig.detail,
-      }
-    : (metricsCanaryOk
-        ? { usable: true, blocker: null, detail: 'Observability Plus metrics access check passed.' }
-        : diagnoseObservabilityPlus(metrics, oplus));
+  if (!metricsCanaryOk) oplusDiag ??= diagnoseObservabilityPlus(metrics, oplus);
 
-  if (['forbidden', 'project_not_found', 'not_linked'].includes(oplusDiag.blocker)) {
+  if (classifyScopeError(oplusDiag?.blocker)) {
     writeOutput({
       schemaVersion: SCHEMA_VERSION,
       collectedAt: new Date().toISOString(),
@@ -232,7 +231,7 @@ async function main() {
     return;
   }
 
-  if (!oplusDiag.usable && continueWithoutObservability) {
+  if (!metricsCanaryOk && continueWithoutObservability) {
     log('continuing after Observability Plus blocker because --continue-without-observability was set');
   }
 
@@ -245,8 +244,8 @@ async function main() {
 
   let usage = null;
   let usageContextMismatch = false;
-  let usageTotalCost = null;
-  let usageScope = 'team';
+  let billedCost = null;
+  let usageScope = null;
   let usageTeamTotal = null;
   if (usageResult?.ok) {
     usage = usageResult.data;
@@ -256,27 +255,27 @@ async function main() {
       log(`usage: WARNING context mismatch — returned context=${usage.context} but project team=${contractContext}; treating usage as unavailable for this project`);
       usage = null;
     } else {
-      // Capture team total pre-filter so the report can label "this project vs team-wide" honestly.
-      usageTeamTotal = sumUsageCosts(usage);
-      const filterResult = filterUsageByProject(usage, project.projectId, projectCfg?.name);
-      if (filterResult.matched) {
-        usage = filterResult.filtered;
+      const teamCosts = usageWithServiceRows(usage);
+      usageTeamTotal = usageCostTotal(teamCosts);
+      const teamAmount = formatCost(usageTeamTotal, usageCostUnit(teamCosts));
+      const { filtered } = filterUsageByProject(usage, project.projectId, projectCfg?.name);
+      if (filtered) {
+        usage = filtered;
         usageScope = 'project';
-        usageTotalCost = sumUsageCosts(usage);
-        log(`usage: filtered to project — ${formatCost(usageTotalCost, usage?.costUnit)} (team-wide ${formatCost(usageTeamTotal, usage?.costUnit)}; unattributed ${formatCost(filterResult.unattributedTotal, usage?.costUnit)})`);
+        const total = usageCostTotal(filtered);
+        if (!isPreCreditUsage(filtered)) billedCost = total;
+        log(`usage: filtered to project — ${formatCost(total, usageCostUnit(filtered))} (team-wide ${teamAmount})`);
       } else {
-        usageTotalCost = usageTeamTotal;
-        log(`usage: ${formatCost(usageTotalCost, usage?.costUnit)} across services (team-wide — no per-project usage rows matched the linked project; report will label this team-wide)`);
+        usageScope = 'team';
+        if (!isPreCreditUsage(teamCosts)) billedCost = usageTeamTotal;
+        log(`usage: ${teamAmount} across services (team-wide — no per-project usage rows matched the linked project; report will label this team-wide)`);
       }
     }
   } else {
-    log(`usage: unavailable (${usageResult?.code ?? 'unknown'}) — degrading to scanner+metrics-only mode`);
+    log(`usage: unavailable (${usageResult?.code ?? 'unknown'})`);
   }
 
-  const planInfo = inferPlan(contract, {
-    accountPlan,
-    usageTotalCost: isPreCreditUsage(usage) ? null : usageTotalCost,
-  });
+  const planInfo = inferPlan(contract, { accountPlan, usageTotalCost: billedCost });
   log(`plan=${planInfo.plan} (${planInfo.reason})`);
 
   if (projectCfg?.error) {
@@ -286,7 +285,7 @@ async function main() {
   log(`stack: ${stack.framework}@${stack.frameworkVersion ?? '?'} ${stack.hasAppRouter ? 'app-router' : ''}${stack.hasPagesRouter ? ' pages-router' : ''}${stack.orm !== 'none' ? ` orm=${stack.orm}` : ''}`);
 
   // Each query is wrapped; one failure degrades only that metric.
-  if (oplus && metricsCanaryOk) {
+  if (metricsCanaryOk) {
     log(`querying observability metrics (${QUERIES.length} metrics in parallel)…`);
     const t0 = Date.now();
     metrics = await collectMetrics(scope);
@@ -300,21 +299,8 @@ async function main() {
       })
     );
     log(`metrics collected in ${wallMs}ms: ${JSON.stringify(counts)}`);
+    oplusDiag = diagnoseObservabilityPlus(metrics, oplus);
   }
-
-  // The `vercel metrics schema` probe alone is NOT a reliable usability signal:
-  // it can return OK while per-route queries fail with payment_required (metrics
-  // unavailable for the team) or FORBIDDEN (auth-scope mismatch). Diagnose AFTER
-  // running queries by counting failure codes so the orchestrator can PAUSE and
-  // surface the choice before falling back to scanner-only mode.
-  oplusDiag = observabilityPlusConfig.access === false
-    ? {
-        usable: false,
-        blocker: observabilityPlusConfig.blocker,
-        detail: observabilityPlusConfig.detail,
-      }
-    : diagnoseObservabilityPlus(metrics, oplus);
-
 
   const output = {
     schemaVersion: SCHEMA_VERSION,
@@ -449,25 +435,10 @@ function enrichEntry(entry, result) {
   };
 }
 
-// `vercel usage --format json` shape is documented but not stable across CLI
-// versions; try several roots, return null if none match.
-function sumUsageCosts(usage) {
-  if (!usage) return null;
-  if (typeof usage.totals?.billedCost === 'number') return usage.totals.billedCost;
-  if (typeof usage.totals?.cost === 'number') return usage.totals.cost;
-  if (typeof usage.totalCost === 'number') return usage.totalCost;
-  if (Array.isArray(usage.services)) {
-    return usage.services.reduce((s, x) => s + (x.billedCost ?? x.cost ?? 0), 0);
-  }
-  if (Array.isArray(usage.breakdown?.data)) {
-    return usage.breakdown.data.reduce((s, d) => {
-      if (Array.isArray(d.services)) {
-        return s + d.services.reduce((ss, x) => ss + (x.billedCost ?? x.cost ?? 0), 0);
-      }
-      return s + (d.billedCost ?? d.cost ?? 0);
-    }, 0);
-  }
-  return null;
+function usageWithServiceRows(usage) {
+  if (Array.isArray(usage?.services) || !Array.isArray(usage?.breakdown?.data)) return usage;
+  const services = usage.breakdown.data.flatMap((day) => Array.isArray(day.services) ? day.services : [day]);
+  return { ...usage, services };
 }
 
 // Returns { usable, blocker, detail }. `blocker` enum:
@@ -527,27 +498,8 @@ export function diagnoseObservabilityPlus(metrics, oplusProbe) {
         detail: `${top[1]}/${entries.length} metric queries returned payment_required. Route-level metrics were recognized for this team, but these queries are not usable. Check the team's Observability Plus subscription or event quota.`,
       };
     }
-    if (/forbidden|not_authorized|403/.test(topCode)) {
-      return {
-        usable: false,
-        blocker: 'forbidden',
-        detail: `${top[1]}/${entries.length} metric queries returned FORBIDDEN. Auth-scope mismatch — likely logged in to the wrong team (run \`vercel switch\`).`,
-      };
-    }
-    if (/project_not_found/.test(topCode)) {
-      return {
-        usable: false,
-        blocker: 'project_not_found',
-        detail: `Project ID not visible to the auth'd team. Run \`vercel switch\` or verify the project ID.`,
-      };
-    }
-    if (/not_linked/.test(topCode)) {
-      return {
-        usable: false,
-        blocker: 'not_linked',
-        detail: `${top[1]}/${entries.length} metric queries returned NOT_LINKED. Link the app directory first: \`vercel link --yes --project <project-name-or-id> --cwd <project-dir>\`; add \`--team <team-id-or-slug>\` when the team is known.`,
-      };
-    }
+    const scopeError = classifyScopeError(topCode);
+    if (scopeError) return { usable: false, ...scopeError };
     return {
       usable: false,
       blocker: 'all_failed_other',

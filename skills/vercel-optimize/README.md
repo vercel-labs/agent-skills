@@ -25,7 +25,7 @@ Manual install: copy `skills/vercel-optimize` into `.agents/skills/vercel-optimi
 - Observability Plus for metric-backed route ranking
 - Code-backed recommendation coverage is strongest for Next.js and SvelteKit, supported for Nuxt route mapping with generic checks, and limited for Astro. Hono, Remix, and unknown frameworks pause up front.
 
-Scoped usage is available independently of Observability Plus. If route-level metrics are unavailable, the skill can still summarize that usage, then pauses before scanner-only mode. Scanner-only can catch traffic-independent code issues, but it cannot rank hot routes or prove cost impact.
+Usage breakdowns don't require Observability Plus. The skill shows project usage when available and labels team-wide totals. If you request an audit without route metrics, it asks before scanning code. The scanner can find issues that don't depend on traffic, but it can't rank routes or prove savings.
 
 ## Use
 

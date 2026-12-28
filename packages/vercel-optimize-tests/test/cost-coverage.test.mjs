@@ -1,9 +1,27 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { classifyService, computeCostCoverage, renderCostCoverageMarkdown } from '../../../skills/vercel-optimize/lib/cost-coverage.mjs';
+import { classifyService, computeCostCoverage, renderCostCoverageMarkdown, usageCostTotal, usageCostUnit } from '../../../skills/vercel-optimize/lib/cost-coverage.mjs';
 import { gates } from '../../../skills/vercel-optimize/lib/gates/index.mjs';
 
 const allDims = new Set(['function-duration', 'edge-requests', 'isr', 'speed-insights', 'image-optimization']);
+
+test('usageCostTotal: distinguishes missing from zero and never adds different cost bases', () => {
+  assert.equal(usageCostTotal({ plan: 'hobby', allowances: [] }), null);
+  assert.equal(usageCostTotal({ services: [] }), null);
+  assert.equal(usageCostTotal({ services: [{ quantity: 8 }] }), null);
+  assert.equal(usageCostTotal({ services: [{ cost: 1 }, { billedCost: 2 }] }), null);
+  assert.equal(usageCostTotal({ services: [{ cost: 1 }, { cost: -0.25 }] }), 0.75);
+  assert.equal(usageCostTotal({ services: [{ billedCost: 0, effectiveCost: 3 }] }), 0);
+  assert.equal(usageCostTotal({ totals: { billedCost: 0, cost: 3 } }), 0);
+  assert.equal(usageCostTotal({ totals: { cost: 0 }, totalCost: 9 }), 0);
+  assert.equal(usageCostTotal({ totalCost: 9 }), 9);
+});
+
+test('usageCostUnit: only legacy costs default to USD, never the product unit', () => {
+  assert.equal(usageCostUnit({ services: [{ cost: 4, unit: 'GB-hr' }] }), null);
+  assert.equal(usageCostUnit({ totals: { billedCost: 4 } }), 'USD');
+  assert.equal(usageCostUnit({ costUnit: 'managed_infrastructure_units' }), 'managed_infrastructure_units');
+});
 
 test('classifyService: covered services map to their dimension', () => {
   assert.deepEqual(classifyService('Function Duration', allDims), { covered: true, dim: 'function-duration' });
@@ -95,4 +113,17 @@ test('renderCostCoverageMarkdown: empty when no actionable gaps above 1% share',
   };
   const c = computeCostCoverage(usage, [{ metadata: { billingDimension: 'function-duration' } }]);
   assert.deepEqual(renderCostCoverageMarkdown(c), []);
+});
+
+test('renderCostCoverageMarkdown: skips shares when service costs do not account for the total', () => {
+  const usage = { services: [{ name: 'Sandbox Storage', cost: 1 }], totals: { cost: 5 }, costUnit: 'USD' };
+  assert.deepEqual(renderCostCoverageMarkdown(computeCostCoverage(usage, gates)), []);
+});
+
+test('renderCostCoverageMarkdown: missing costs are not zero or a different basis', () => {
+  const usage = {
+    services: [{ name: 'Sandbox Storage', billedCost: 2 }, { name: 'Function Duration', cost: 3 }],
+    totals: { billedCost: 2 },
+  };
+  assert.deepEqual(renderCostCoverageMarkdown(computeCostCoverage(usage, gates)), []);
 });

@@ -1,13 +1,13 @@
 ---
 name: vercel-optimize
-description: "Use for Vercel cost and performance optimization on deployed projects, especially Next.js, SvelteKit, Nuxt, and limited Astro apps. Collect Vercel metrics, usage, project config, and code scan results first; investigate only metric-backed candidates; produce ranked recommendations grounded in verified files and version-aware Vercel/framework docs. Trigger for Vercel bill reduction, slow or expensive routes, caching opportunities, Function Invocations, Build Minutes, Fast Data Transfer, Core Web Vitals, Bot Management, Fluid compute, or cost breakdown requests."
+description: "Use to break down Vercel usage or optimize cost and performance on deployed projects, especially Next.js, SvelteKit, Nuxt, and limited Astro apps. Trigger for cost breakdowns, Vercel bill reduction, slow or expensive routes, caching opportunities, Function Invocations, Build Minutes, Fast Data Transfer, Core Web Vitals, Bot Management, or fluid compute."
 metadata:
   version: "1.2.0"
 ---
 
 # Vercel Optimize
 
-Run an observability-first Vercel optimization audit. Do not inspect source files until `signals.json` exists and a deterministic gate points to a route, file, or project setting.
+Answer usage questions from Vercel data alone. For optimization audits, do not inspect source files until `signals.json` exists and a deterministic gate points to a route, file, or project setting.
 
 Core doctrine: read [references/doctrine.md](references/doctrine.md) if any rule is unclear.
 
@@ -60,23 +60,20 @@ RUN_DIR="$(mktemp -d -t vercel-optimize-XXXXXX)"
 
 ## Pipeline
 
-### 1. Collect, scan, and merge signals
+### 1. Collect Vercel signals
 
-Run from the linked app directory or pass `--cwd` where a script supports it. Keep stdout JSON separate from stderr logs. Do not combine streams.
+Run from the linked app directory or pass `--cwd` where a script supports it. Keep stdout JSON separate from stderr logs. Do not combine streams. If collection fails, check `collect.stderr` and resolve the error before continuing.
 
 ```bash
-node scripts/collect-signals.mjs [projectId] > "$RUN_DIR/vercel-signals.json" 2> "$RUN_DIR/collect.stderr"
+node scripts/collect-signals.mjs [projectId] > "$RUN_DIR/vercel-signals.json" 2> "$RUN_DIR/collect.stderr" &&
 node -e 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))' "$RUN_DIR/vercel-signals.json"
-
-node scripts/scan-codebase.mjs <repo-root> > "$RUN_DIR/codebase.json"
-node scripts/merge-signals.mjs "$RUN_DIR/vercel-signals.json" "$RUN_DIR/codebase.json" --out "$RUN_DIR/signals.json"
 ```
 
 Collection details, schemas, metric IDs, and degradation behavior live in [references/data-collection.md](references/data-collection.md). The metric registry is [lib/queries.mjs](lib/queries.mjs); keep all queries on the shared 14-day window.
 
-`collect-signals.mjs` resolves the linked project owner to `commandScope.cliScope` and verifies that the resolved account can read the resolved project before it checks Observability Plus. Downstream scripts reuse that scope for every Vercel CLI command that accepts `--scope`. Do not run `vercel usage`, `vercel metrics`, or `vercel contract` manually without the same scope; unscoped usage can report the user's personal organization while route metrics come from the team project.
+`collect-signals.mjs` verifies that the account can read the linked project before checking Observability Plus. Always run `vercel usage`, `vercel metrics`, and `vercel contract` with the same `--scope` from `commandScope.cliScope`. Otherwise, personal usage can appear alongside team project metrics.
 
-If project or scope resolution is ambiguous, stop and ask the user which Vercel project and team/personal scope they want audited. Do not infer the intended scope from the current `vercel whoami` team, and do not proceed with metrics, usage, or contract collection until the link, an exact project match in `.vercel/repo.json`, or `VERCEL_PROJECT_ID` + `VERCEL_ORG_ID` identifies the intended account.
+If scope is unclear, stop. Never guess from `vercel whoami`. Confirm the project and owner through the link, an exact match in `.vercel/repo.json`, or both `VERCEL_PROJECT_ID` and `VERCEL_ORG_ID` before rerunning collection.
 
 Use this prompt for `PROJECT_SCOPE_UNRESOLVED`, `SCOPE_UNRESOLVED`, or `PROJECT_SCOPE_MISMATCH`:
 
@@ -86,42 +83,50 @@ I can't safely identify the Vercel project and account for this audit yet.
 Please confirm the Vercel project name or ID and the team slug/name, or tell me it's under your personal account. Once confirmed, I'll relink or rerun collection against that exact scope before checking metrics.
 ```
 
-### 1.1 Stop on blockers
-
-Check blockers before gating:
+### 1.1 Check access before reporting usage or scanning
 
 ```bash
-jq '{frameworkSupportBlocker, observabilityPlus, observabilityPlusUsable, observabilityPlusBlocker, observabilityPlusBlockerDetail}' "$RUN_DIR/signals.json"
+jq '{frameworkSupportBlocker, observabilityPlusUsable, observabilityPlusBlocker, observabilityPlusBlockerDetail, usageScope, usageError}' "$RUN_DIR/vercel-signals.json"
 ```
 
-Observability Plus gates route ranking, not usage. After framework and account/project checks pass, answer usage-only questions from `usage` without asking the user to enable metrics. For a broader audit, share the available breakdown before asking about the route blocker. Label `usageScope=team` as team-wide; never attribute it to this project. `cost` is before credits and discounts, not an invoice. Use `costUnit` for cost and `quantity`/`unit` for consumption. Never infer a route's cost from service totals.
+- `NOT_COLLECTED_UNSUPPORTED_FRAMEWORK`: use the unsupported-framework prompt above.
+- `not_linked`: run `vercel link --yes --project <project-name-or-id> --cwd <app-dir>` (add `--team <team-id-or-slug>` when known), then rerun Step 1.
+- `forbidden` or `project_not_found`: stop, confirm the project and account, and fix access before rerunning. Do not suggest enabling Observability Plus.
 
-Required actions for the optimization audit:
+### 1.2 Report usage
 
-- `frameworkSupportBlocker === "unsupported_framework"`: use the unsupported-framework prompt above.
-- `PROJECT_SCOPE_UNRESOLVED`, `SCOPE_UNRESOLVED`, or `PROJECT_SCOPE_MISMATCH`: stop and ask which Vercel project and team/personal scope the user wants audited. For team projects, rerun after `vercel link --yes --project <project-name-or-id> --team <team-slug>`; for personal projects, rerun after linking under the intended user account or after setting both `VERCEL_PROJECT_ID` and `VERCEL_ORG_ID`.
-- `observabilityPlusBlocker === null`: continue.
-- `no_traffic`: tell the user route metrics are sparse; continue only if they accept limited output.
-- `payment_required` or `no_oplus_probe`: render [references/observability-plus.md](references/observability-plus.md) verbatim and ask.
-- `project_disabled`: tell the user to enable Observability Plus for the project or accept a limited audit.
-- `daily_quota_exceeded`: stop and tell the user the Observability query quota is exhausted; retry after the next UTC midnight reset, or ask whether to continue with a limited code-only audit.
-- `not_linked`: link the app directory, then rerun Step 1. If app path and project are known:
+Use `usage` in `vercel-signals.json` for the breakdown:
 
-```bash
-vercel link --yes --project <project-name-or-id> --cwd <app-dir>
-# add --team <team-id-or-slug> when known
-```
+- Label `usageScope=team` as team-wide. Never attribute team totals to this project or service totals to a route.
+- Show positive `quantity` with `unit` even when `cost` is zero. Report `cost` in `costUnit` before credits and discounts, not as an invoice. Never guess a missing unit or treat a missing cost as zero.
 
-- `forbidden` or `project_not_found`: fix auth/team scope. Do not pitch Observability Plus.
-- `all_failed_other`: show the raw error code and ask whether to continue in limited code-only mode.
+**Usage-only request:** Give the breakdown or explain `usageError`, then stop. Do not prompt for Observability Plus or scan code.
 
-Do not silently fall back to code-only mode. If the user accepts a limited audit, rerun collection with:
+**Optimization audit:** If route metrics are unavailable, share any available usage before asking how to proceed.
+
+### 1.3 Check route metrics and scan (audits only)
+
+Follow `observabilityPlusBlocker`:
+
+- `null`: continue.
+- `payment_required` or `no_oplus_probe`: use the exact prompt in [references/observability-plus.md](references/observability-plus.md).
+- `project_disabled`: offer to rerun after the user enables Observability Plus for this project or continue scanner-only.
+- `daily_quota_exceeded`: offer to retry after midnight UTC or continue scanner-only.
+- `no_traffic`: explain that no route data came back for the last 14 days and ask whether to continue scanner-only.
+- `all_failed_other`: show the error code and ask whether to continue scanner-only.
+
+Wait for consent before a scanner-only audit. Reuse the collected signals. If a fresh collection is needed after consent, rerun Step 1 with:
 
 ```bash
 node scripts/collect-signals.mjs [projectId] --continue-without-observability > "$RUN_DIR/vercel-signals.json" 2> "$RUN_DIR/collect.stderr"
 ```
 
-Then scan and merge again.
+This flag does not bypass linking or access checks. Recheck blockers after any rerun, then scan and merge:
+
+```bash
+node scripts/scan-codebase.mjs <repo-root> > "$RUN_DIR/codebase.json"
+node scripts/merge-signals.mjs "$RUN_DIR/vercel-signals.json" "$RUN_DIR/codebase.json" --out "$RUN_DIR/signals.json"
+```
 
 ### 2. Gate candidates
 
@@ -307,13 +312,9 @@ Avoid:
 
 Use these messages without adding sales copy or process detail.
 
-**No traffic in the last 14 days:**
+**No route data in the last 14 days (audits only):**
 
-> This project has no meaningful traffic in the last 14 days, so route-level metrics are sparse. I can still check traffic-independent scanner findings and project settings, but I cannot rank route fixes until traffic accumulates.
-
-**Route-level metrics unavailable:**
-
-> Use the verbatim choice template in [references/observability-plus.md](references/observability-plus.md). Do not silently fall back to code-only mode; present the two-path choice: enable Observability Plus and rerun the metric-backed audit, or accept a limited code-only run.
+> I found no route measurements for the last 14 days, so I can't rank route fixes. Should I check project settings and code issues that don't depend on traffic, or wait for route data?
 
 **Project is not linked:**
 

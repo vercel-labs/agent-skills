@@ -5,6 +5,7 @@ import { promisify } from 'node:util';
 import { existsSync, readFileSync } from 'node:fs';
 import { readFile, access } from 'node:fs/promises';
 import { join, win32 } from 'node:path';
+import { isPreCreditUsage, usageCostTotal } from './cost-coverage.mjs';
 import { getMetricThrottle, isDailyQuotaExceeded, retryOnRateLimit } from './throttle.mjs';
 
 const exec = promisify(execFile);
@@ -325,12 +326,14 @@ export async function runVercelJson(args, opts = {}) {
   if (stdout && stdout.trim().startsWith('{')) {
     try {
       const data = JSON.parse(stdout);
-      if (data && typeof data === 'object' && data.error) {
+      const agentError = data.status === 'error' || data.status === 'action_required';
+      if (data.error || agentError) {
+        const error = data.error || data;
         const failure = {
           ok: false,
-          code: data.error.code || `EXIT_${exitCode}`,
-          message: redactSensitiveText(data.error.message || ''),
-          allowedValues: data.error.allowedValues,
+          code: error.code || error.reason || `EXIT_${exitCode}`,
+          message: redactSensitiveText(error.message || ''),
+          allowedValues: error.allowedValues,
           stderr: safeStderr,
         };
         return isDailyQuotaExceeded(failure)
@@ -375,26 +378,19 @@ export function redactSensitiveText(value) {
 function categorizeError(exitCode, stderr) {
   const lc = (stderr || '').toLowerCase();
   if (isDailyQuotaExceeded({ ok: false, stderr })) return 'DAILY_QUOTA_EXCEEDED';
-  if (lc.includes('observability plus')) return 'OPLUS_REQUIRED';
-  if (lc.includes('costs not found')) return 'USAGE_UNAVAILABLE';
   if (lc.includes('project not found')) return 'PROJECT_NOT_FOUND';
   if (lc.includes('not linked') || lc.includes('no project')) return 'NOT_LINKED';
-  if (lc.includes('log in') || lc.includes('credentials')) return 'NOT_AUTH';
+  if (/log in|credentials|unauthorized|401/.test(lc)) return 'NOT_AUTH';
+  if (/forbidden|permission|not authorized|403/.test(lc)) return 'FORBIDDEN';
+  if (lc.includes('observability plus')) return 'OPLUS_REQUIRED';
+  if (lc.includes('costs not found')) return 'USAGE_UNAVAILABLE';
   if (lc.includes('rate limit') || lc.includes('429')) return 'RATE_LIMIT';
-  if (lc.includes('permission') || lc.includes('not authorized') || lc.includes('403'))
-    return 'FORBIDDEN';
   return `EXIT_${exitCode}`;
 }
 
 // Schema is global per team — pass scope so we hit the right team rather than user's currentTeam.
-export async function hasObservabilityPlus(scope) {
-  const r = await runVercelJson(scopedArgs(['metrics', 'schema', '--format', 'json'], scope));
-  return r.ok;
-}
-
-export async function getMetricsSchema(scope) {
-  const r = await runVercelJson(scopedArgs(['metrics', 'schema', '--format', 'json'], scope));
-  return r.ok ? r.data : null;
+export async function probeMetricsSchema(scope) {
+  return await runVercelJson(scopedArgs(['metrics', 'schema', '--format', 'json'], scope));
 }
 
 export async function checkObservabilityPlusConfiguration({ orgId, projectId } = {}) {
@@ -418,6 +414,23 @@ export async function checkObservabilityPlusConfiguration({ orgId, projectId } =
   const qs = `?teamId=${encodeURIComponent(orgId)}`;
   const r = await runVercelJson(['api', `/v1/observability/manage/configuration/projects${qs}`]);
   return classifyObservabilityPlusConfiguration(r, { projectId });
+}
+
+export function classifyScopeError(code) {
+  const value = String(code ?? '').toLowerCase();
+  if (/forbidden|not_authorized|scope_not_accessible|missing_scope|403/.test(value)) {
+    return { blocker: 'forbidden', detail: 'The CLI cannot access this scope. Run `vercel switch <team>` and verify access.' };
+  }
+  if (/not_auth|unauthorized|401/.test(value)) {
+    return { blocker: 'forbidden', detail: 'The Vercel CLI is not authenticated. Run `vercel login`.' };
+  }
+  if (/project_not_found/.test(value)) {
+    return { blocker: 'project_not_found', detail: 'Project ID not visible to the authenticated team. Run `vercel switch` or verify the project ID.' };
+  }
+  if (/not_linked|link_required/.test(value)) {
+    return { blocker: 'not_linked', detail: 'Link the app directory first: `vercel link --yes --project <project-name-or-id> --cwd <project-dir>`; add `--team <team-id-or-slug>` when the team is known.' };
+  }
+  return null;
 }
 
 export function classifyObservabilityPlusConfiguration(result, { projectId } = {}) {
@@ -465,24 +478,8 @@ export function classifyObservabilityPlusConfiguration(result, { projectId } = {
       detail: 'Route-level metrics are unavailable because Observability Plus is not enabled for this team.',
     };
   }
-  if (/forbidden|not_authorized|403/.test(code) || /forbidden|not authorized|permission|403/.test(text)) {
-    return {
-      ok: false,
-      source,
-      access: null,
-      blocker: 'forbidden',
-      detail: 'Could not read Observability Plus configuration for this team. Run `vercel switch <team>` and verify access.',
-    };
-  }
-  if (/not_auth|unauthorized|401/.test(code) || /unauthorized|log in|credentials|401/.test(text)) {
-    return {
-      ok: false,
-      source,
-      access: null,
-      blocker: 'forbidden',
-      detail: 'Could not read Observability Plus configuration because the Vercel CLI is not authenticated.',
-    };
-  }
+  const scopeError = classifyScopeError(code) ?? classifyScopeError(categorizeError(1, text));
+  if (scopeError) return { ok: false, source, access: null, ...scopeError };
   return {
     ok: false,
     source,
@@ -545,7 +542,7 @@ export async function getUsage({ days = 14, scope, groupByProject = true } = {})
 export function filterUsageByProject(usage, projectId, projectName = null) {
   if (!usage || !projectId) return { filtered: null, matched: false, unattributedTotal: 0 };
   if (usage.groupBy?.dimension === 'project' && Array.isArray(usage.groupBy.data)) {
-    const project = usage.groupBy.data.find((entry) => projectMatches(entry, projectId, projectName));
+    const project = usage.groupBy.data.find((entry) => projectMatches(entry, projectId, projectName, true));
     if (!project) return { filtered: null, matched: false, unattributedTotal: 0 };
     return {
       filtered: {
@@ -553,6 +550,7 @@ export function filterUsageByProject(usage, projectId, projectName = null) {
         groupBy: { ...usage.groupBy, data: [project] },
         services: Array.isArray(project.services) ? project.services : [],
         totals: project.totals ?? null,
+        totalCost: project.totalCost,
         project: { name: project.name ?? projectName ?? null, projectId: project.projectId ?? projectId },
       },
       matched: true,
@@ -567,50 +565,53 @@ export function filterUsageByProject(usage, projectId, projectName = null) {
     ...usage,
     breakdown: { ...breakdown, data: [] },
   };
-  let matchedAny = false;
-  let projectTotal = 0;
-  let unattributedTotal = 0;
+  delete out.totalCost;
+  const projectServices = [];
+  const unattributed = [];
 
   for (const day of breakdown.data) {
     const services = Array.isArray(day.services) ? day.services : [];
     const projectRows = services.filter((s) => projectMatches(s, projectId, projectName));
-    const unattributedRows = services.filter((s) => !s.projectId && !s.project);
-    for (const r of projectRows) projectTotal += (r.billedCost ?? r.cost ?? 0);
-    for (const r of unattributedRows) unattributedTotal += (r.billedCost ?? r.cost ?? 0);
+    unattributed.push(...services.filter((s) => !s.projectId && !s.project));
     if (projectRows.length === 0) continue;
-    matchedAny = true;
+    projectServices.push(...projectRows);
     out.breakdown.data.push({ ...day, services: projectRows });
   }
 
-  if (!matchedAny) return { filtered: null, matched: false, unattributedTotal };
+  const unattributedTotal = unattributed.length ? usageCostTotal({ services: unattributed }) : 0;
+  if (!projectServices.length) return { filtered: null, matched: false, unattributedTotal };
 
-  out.services = aggregateServicesByName(out.breakdown.data);
-  out.totals = { billedCost: projectTotal };
+  const field = isPreCreditUsage({ services: projectServices }) ? 'cost' : 'billedCost';
+  out.services = aggregateServicesByName(projectServices, field);
+  out.totals = { [field]: usageCostTotal({ services: projectServices }) };
   return { filtered: out, matched: true, unattributedTotal };
 }
 
-function projectMatches(serviceRow, projectId, projectName = null) {
-  if (!serviceRow) return false;
-  if (serviceRow.projectId === projectId) return true;
-  if (projectName && serviceRow.name === projectName) return true;
-  if (projectName && serviceRow.project === projectName) return true;
-  if (serviceRow.project === projectId) return true;
-  if (serviceRow.project && (serviceRow.project.id === projectId || serviceRow.project.projectId === projectId || serviceRow.project.name === projectName)) return true;
-  return false;
+function projectMatches(row, projectId, projectName = null, isBucket = false) {
+  if (!row) return false;
+  const { project } = row;
+  const ids = [row.projectId, project?.id, project?.projectId];
+  if (isBucket && typeof row.id === 'string' && row.id.startsWith('prj_')) ids.push(row.id);
+  if (typeof project === 'string' && project.startsWith('prj_')) ids.push(project);
+  const explicitIds = ids.filter((id) => id != null);
+  if (explicitIds.length) return explicitIds.every((id) => id === projectId);
+
+  if (project === projectId) return true;
+  if (!projectName) return false;
+  if (project != null) return project === projectName || project.name === projectName;
+  return isBucket && row.name === projectName;
 }
 
-function aggregateServicesByName(days) {
+function aggregateServicesByName(services, field) {
   const byName = new Map();
-  for (const day of days) {
-    for (const s of (day.services ?? [])) {
-      const key = s.name ?? '(unnamed)';
-      const prev = byName.get(key) ?? { name: key, billedCost: 0, pricingQuantity: 0, pricingUnit: s.pricingUnit ?? null };
-      prev.billedCost += (s.billedCost ?? s.cost ?? 0);
-      prev.pricingQuantity += (s.pricingQuantity ?? 0);
-      byName.set(key, prev);
-    }
+  for (const s of services) {
+    const key = s.name ?? '(unnamed)';
+    const prev = byName.get(key) ?? { name: key, [field]: 0, pricingQuantity: 0, pricingUnit: s.pricingUnit ?? null };
+    prev[field] = prev[field] !== null && Number.isFinite(s[field]) ? prev[field] + s[field] : null;
+    prev.pricingQuantity += (s.pricingQuantity ?? 0);
+    byName.set(key, prev);
   }
-  return Array.from(byName.values()).sort((a, b) => (b.billedCost ?? 0) - (a.billedCost ?? 0));
+  return Array.from(byName.values()).sort((a, b) => (b[field] ?? 0) - (a[field] ?? 0));
 }
 
 export async function getContract(scope) {

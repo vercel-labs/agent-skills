@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { computeImpactLabel } from './impact-label.mjs';
 import { deriveProjectFacts } from './project-facts.mjs';
 import { canonicalizeRoute } from './route-normalize.mjs';
-import { computeCostCoverage, formatCost, isPreCreditUsage, renderCostCoverageMarkdown } from './cost-coverage.mjs';
+import { computeCostCoverage, formatCost, renderCostCoverageMarkdown, reportCostBasis } from './cost-coverage.mjs';
 import { gates as registeredGates } from './gates/index.mjs';
 import { formatCandidateLabel, formatKind, formatPublicText, formatRoute, formatSignal } from './display-labels.mjs';
 import { splitCustomerSafeObservations } from './observation-safety.mjs';
@@ -376,58 +376,30 @@ function renderCostHeader(signals) {
 
 function renderCostBreakdown(usage, signals) {
   const lines = [];
-  const services = Array.isArray(usage?.services) ? usage.services : null;
-  if (services && services.length > 0) {
-    if (isPreCreditUsage(usage)) {
-      const rows = services.filter((s) => s.cost !== 0);
-      const note = '_Usage cost is before credits and discounts, not an invoice amount._';
-      if (!rows.length) return [note, '', `All reported services cost ${formatCost(0, usage.costUnit)} for this window.`];
-      return [note, '', ...renderServiceCostRows(rows, {
-        costLabel: 'Pre-credit cost',
-        costOf: (s) => s.cost,
-        costUnit: usage.costUnit,
-        omittedZeroRows: services.length - rows.length,
-        total: usage.totals?.cost,
-        totalLabel: 'Total usage cost',
-      })];
-    }
-    const chargedRows = services.filter((s) => {
-      const cost = serviceCost(s);
-      return cost === null || costRoundsToCents(cost) > 0;
-    });
-    if (chargedRows.length > 0) {
-      return renderServiceCostRows(chargedRows, {
-        costLabel: 'Billed cost',
-        costOf: serviceCost,
-        omittedZeroRows: services.length - chargedRows.length,
-        total: usage.totals?.billedCost,
-        totalLabel: 'Total billed',
-        totalSuffix: ' _(precise observed cost; future-savings framing is magnitude, never precise)_',
-      });
-    }
-
-    const effectiveRows = services.filter((s) => costRoundsToCents(serviceEffectiveCost(s)) > 0);
-    if (effectiveRows.length > 0) {
-      lines.push('_Net billed cost is $0.00 after included credits or allotments. Showing effective usage cost so active cost drivers are still visible._');
-      lines.push('');
-      return [
-        ...lines,
-        ...renderServiceCostRows(effectiveRows, {
-          costLabel: 'Effective cost',
-          costOf: serviceEffectiveCost,
-          omittedZeroRows: services.length - effectiveRows.length,
-          total: usage.totals?.effectiveCost,
-          totalLabel: 'Total effective cost',
-          totalSuffix: ' _(usage cost before included-credit or allotment offsets)_',
-        }),
-      ];
-    }
-
-    if (chargedRows.length === 0) {
+  const services = Array.isArray(usage?.services) ? usage.services : [];
+  const basis = reportCostBasis(usage);
+  if (basis) {
+    const rows = services.filter((s) => basis.costOf(s) !== 0 || (basis.field === 'cost' && s.quantity > 0));
+    let totalLabel = 'Total billed';
+    let totalSuffix = ' _(precise observed cost; future-savings framing is magnitude, never precise)_';
+    if (basis.field === 'cost') {
+      if (usage.costAttribution === 'calibrated_estimate' || usage.costAttribution === 'uncalibrated_estimate') {
+        lines.push('_These costs reflect an estimated allocation of organization usage to this team._', '');
+      }
+      lines.push('_Usage cost is before credits and discounts, not an invoice amount._', '');
+      totalLabel = 'Total usage cost';
+      totalSuffix = '';
+    } else if (basis.field === 'effectiveCost') {
+      lines.push(`_Net billed cost is ${formatCost(0, basis.costUnit)} after included credits or allotments. Showing effective usage cost so active cost drivers are still visible._`, '');
+      totalLabel = 'Total effective cost';
+      totalSuffix = ' _(usage cost before included-credit or allotment offsets)_';
+    } else if (!rows.length && services.length && !basis.total) {
       const scope = signals.usageScope === 'team' ? 'team-wide ' : '';
-      lines.push(`_\`vercel usage\` returned a ${scope}billing payload, but every reported service cost was $0.00 for this window._`);
-      return lines;
+      return [`_\`vercel usage\` returned a ${scope}billing payload, but every reported service cost was ${formatCost(0, basis.costUnit)} for this window._`];
     }
+    return [...lines, ...renderServiceCostRows(rows, {
+      ...basis, totalLabel, totalSuffix, omittedZeroRows: services.length - rows.length,
+    })];
   }
 
   // Fallback to o11y-derived ranking when usage payload missing.
@@ -456,47 +428,25 @@ function renderServiceCostRows(services, { costLabel, costOf, costUnit, omittedZ
   // Drop Usage column when every cell is "(unspecified)" — happens when CLI emits pricingUnit=USD.
   const usageCells = rows.map((s) => formatUsage(s));
   const hasRealUsage = usageCells.some((c) => c !== '(unspecified)');
-  if (hasRealUsage) {
-    lines.push(`| Service | Usage | ${costLabel} |`);
-    lines.push('|---|---|---|');
-    for (let i = 0; i < rows.length; i++) {
-      const s = rows[i];
-      const cost = formatCost(costOf(s), costUnit);
-      lines.push(`| ${escape(s.name ?? '(unnamed)')} | ${escape(usageCells[i])} | ${cost} |`);
-    }
-  } else {
-    lines.push(`| Service | ${costLabel} |`);
-    lines.push('|---|---|');
-    for (const s of rows) {
-      const cost = formatCost(costOf(s), costUnit);
-      lines.push(`| ${escape(s.name ?? '(unnamed)')} | ${cost} |`);
+  if (rows.length) {
+    lines.push(hasRealUsage ? `| Service | Usage | ${costLabel} |` : `| Service | ${costLabel} |`);
+    lines.push(hasRealUsage ? '|---|---|---|' : '|---|---|');
+    for (const [i, s] of rows.entries()) {
+      const usage = hasRealUsage ? `${escape(usageCells[i])} | ` : '';
+      const amount = costOf(s);
+      const cost = s.included && amount === 0 ? 'Included' : formatCost(amount, costUnit);
+      lines.push(`| ${escape(s.name ?? '(unnamed)')} | ${usage}${cost} |`);
     }
   }
   if (omittedZeroRows > 0) {
-    lines.push('');
+    if (lines.length) lines.push('');
     lines.push(`_${omittedZeroRows} zero-cost service ${omittedZeroRows === 1 ? 'row was' : 'rows were'} omitted._`);
   }
-  if (typeof total === 'number') {
-    lines.push('');
+  if (Number.isFinite(total)) {
+    if (lines.length) lines.push('');
     lines.push(`**${totalLabel}: ${formatCost(total, costUnit)}**${totalSuffix}`);
   }
   return lines;
-}
-
-function serviceCost(service) {
-  if (typeof service?.billedCost === 'number') return service.billedCost;
-  return null;
-}
-
-function serviceEffectiveCost(service) {
-  if (typeof service?.effectiveCost === 'number') return service.effectiveCost;
-  if (typeof service?.pricingQuantity === 'number' && service?.pricingUnit === 'USD') return service.pricingQuantity;
-  return 0;
-}
-
-function costRoundsToCents(cost) {
-  if (typeof cost !== 'number' || !Number.isFinite(cost)) return 0;
-  return Math.round(cost * 100) / 100;
 }
 
 function renderRecTable(recs, signals = {}) {

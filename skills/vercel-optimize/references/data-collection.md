@@ -2,7 +2,7 @@
 
 What the skill collects in Step 1, where each signal comes from, and how it degrades when a capability is missing.
 
-All shapes here are covered by sanitized CLI fixtures in `packages/vercel-optimize-tests/test/fixtures/real-cli-output/`.
+See `packages/vercel-optimize-tests/test/` for sanitized CLI fixtures and synthetic usage responses.
 
 ## Table of contents
 
@@ -14,7 +14,9 @@ All shapes here are covered by sanitized CLI fixtures in `packages/vercel-optimi
 
 ## The `signals.json` shape
 
-`node scripts/collect-signals.mjs` emits the Vercel-side signal document. `node scripts/scan-codebase.mjs <repo-root>` emits the local codebase scan. `node scripts/merge-signals.mjs vercel-signals.json codebase.json --out signals.json` combines them into the artifact consumed by the gate, deep-dive, verifier, and renderer. The merge step also annotates scanner findings with route-level observability, `COLD-PATH`, or `NO-ROUTE-MAPPING`; scanner gates reject non-traffic-independent findings that do not carry one of those deterministic annotations.
+`node scripts/collect-signals.mjs` writes Vercel data to stdout. Check blockers in `vercel-signals.json` and answer usage-only requests from that file. No scan or merge is needed.
+
+For audits, run `node scripts/scan-codebase.mjs <repo-root>` only after resolving blockers or getting consent for a limited audit. `node scripts/merge-signals.mjs vercel-signals.json codebase.json --out signals.json` combines the results for the gate, deep-dive, verifier, and renderer. It annotates findings with route metrics, `COLD-PATH`, or `NO-ROUTE-MAPPING`. Only traffic-independent findings can proceed without route evidence.
 
 The merged `signals.json` has this top-level shape:
 
@@ -51,8 +53,10 @@ The merged `signals.json` has this top-level shape:
   "plan": { "plan": "hobby" | "pro" | "enterprise" | "uncertain", "reason": "..." },
   "project": { /* /v9/projects/:id response; team-owned projects include ?teamId */ },
   "contract": { "context": "...", "commitments": [], "totalCommitments": 0 },
-  "usage": { /* vercel usage --format json --breakdown daily, or null */ },
-  "usageError": null | "USAGE_UNAVAILABLE" | "USAGE_CONTEXT_MISMATCH" | "NOT_COLLECTED_OBSERVABILITY_BLOCKED" | "NOT_COLLECTED_UNSUPPORTED_FRAMEWORK" | "EXIT_<n>" | "UNKNOWN",
+  "usage": { /* vercel usage --format json --group-by project, or null */ },
+  "usageScope": "project" | "team" | null,
+  "usageTeamTotal": number | null,
+  "usageError": null | "USAGE_UNAVAILABLE" | "USAGE_CONTEXT_MISMATCH" | "NOT_COLLECTED_OBSERVABILITY_BLOCKED" | "NOT_COLLECTED_UNSUPPORTED_FRAMEWORK" | "<CLI code or reason>" | "EXIT_<n>" | "UNKNOWN",
   "stack": { /* framework + version + router + ORM + monorepo */ },
   "codebase": { /* scan-codebase output: stack + routes + findings */ },
   "metrics": { /* per-metric query results (only when observabilityPlus=true) */ },
@@ -80,7 +84,7 @@ Downstream consumers reference `signals.<field>` paths verbatim. Bumping `schema
 | Observability Plus metrics access | One canary `vercel metrics vercel.request.count --since 14d --limit 1`, then full fan-out only if it succeeds | All `metrics.*` signals | Set `observabilityPlusUsable=false` with blocker detail; still collect scoped usage unless the blocker indicates a linking or authorization problem |
 | Project config | Verified project API response from project/scope verification | Fluid Compute, BotID, Speed Insights, security flags | Stop on ownership mismatch; otherwise gates that need missing optional fields skip |
 | Plan tier | `vercel api /v2/teams/:orgId` (or `/v2/user` for user-owned projects) → `billing.plan`, then scoped `vercel contract --format json` fallback → `inferPlan()` | Cost-context framing only | `plan="uncertain"`; pre-credit `cost` does not establish a paid plan |
-| Billing usage | Scoped `vercel usage --format json --from <14d> --to <today>` with best-effort project grouping when supported by the installed CLI | Cost magnitude framing, billing-driven candidates | `null` + `usageError` set when queried and unavailable; `NOT_COLLECTED_*` when a preflight stop happened before billing collection |
+| Billing usage | Scoped `vercel usage --format json --from <14d> --to <today> --group-by project` | Usage breakdown, billing-driven candidates | `usage=null` with `usageError` if unavailable; `NOT_COLLECTED_*` if preflight stopped the query |
 | Stack | local `package.json` + dir scan | Version-aware citation filtering, scanner gating | "unknown" framework → all framework-specific citations filtered |
 | `metrics.fnDurationP95ByRoute` | `vercel metrics vercel.function_invocation.function_duration_ms -a p95 --group-by route --since 14d` | `slow_route`, `platform_fluid_compute` gates | `{ok:false}`; gate emits no candidates |
 | `metrics.requestsByRouteCache` | `vercel metrics vercel.request.count --group-by route --group-by cache_result --since 14d` | `uncached_route`, traffic-total computation | `{ok:false}` |
@@ -118,19 +122,18 @@ Downstream consumers reference `signals.<field>` paths verbatim. Bumping `schema
 | `PROJECT_SCOPE_UNRESOLVED` | The project was found without an owner account, or `.vercel/repo.json` contains multiple linked projects and no explicit matching project ID was supplied | Stop before `vercel metrics`, `vercel usage`, or `vercel contract`; ask the user which Vercel project and team/personal scope to audit |
 | `SCOPE_UNRESOLVED` | The linked project belongs to a specific team/user, but the collector could not resolve a CLI-safe `--scope` value | Stop before `vercel metrics`, `vercel usage`, or `vercel contract`; ask the user to switch/re-link with the correct team |
 | `PROJECT_SCOPE_MISMATCH` | The resolved team/personal account cannot read the resolved project, or the project API returns a different owner/project | Stop before Observability Plus, metrics, usage, or contract checks; ask the user to confirm the exact Vercel project and team/personal scope |
-| `no_oplus_probe` | Observability Plus not enabled on team | Stop before full metric fan-out; ask whether to enable Observability Plus or run scanner-only |
-| `project_disabled` | Observability Plus enabled for team but disabled for project | Stop before full metric fan-out; ask the user to enable Observability Plus for this project or continue scanner-only |
-| `daily_quota_exceeded` | Observability Plus query quota is exhausted for the day | Stop before full metric fan-out; tell the user to retry after the next UTC midnight reset or ask whether to continue scanner-only |
-| `USAGE_UNAVAILABLE` | `vercel usage` returned no Costs payload after billing usage was actually queried | `usage=null`; cost-tier gates emit lower-priority candidates; billing section of the report shows the exact usage error |
-| `PROJECT_NOT_FOUND` | `vercel api /v9/projects/<id>` 404 (typically wrong scope) | `project={error}`; platform gates that depend on project config skip; report flags the data gap |
+| `forbidden`, `project_not_found`, `not_linked` | The configuration, schema, or canary check found an access or linking problem | Stop before usage and contract collection. `usageError=NOT_COLLECTED_OBSERVABILITY_BLOCKED` even with `--continue-without-observability`. Fix access or linking and rerun |
+| `no_oplus_probe`, `payment_required`, `project_disabled`, `daily_quota_exceeded`, `all_failed_other`, `no_traffic` | Route metrics are unavailable or empty | Collect scoped usage. For audits only, follow [the blocker instructions](observability-plus.md) before scanning |
+| `status: "error"` or `status: "action_required"` | `vercel usage` returned an error instead of usage | Both `usage` and `usageScope` are null. Explain the CLI code or reason in `usageError` |
+| `USAGE_UNAVAILABLE` | `vercel usage` returned no costs | Explain the error. Do not assume zero cost |
+| `USAGE_CONTEXT_MISMATCH` | Usage and contract refer to different accounts | Discard the usage response. Do not present it as team-wide usage |
+| `PROJECT_NOT_FOUND` | The project lookup returned 404 | Stop at `PROJECT_SCOPE_MISMATCH` and confirm the project and account |
 | `invalid_filter_dimension` / `invalid_dimension` | Metric query used a dimension the metric doesn't support | Metric returns `{ok:false, code, allowedValues}`; consumer can introspect and adjust |
 | `NOT_LINKED` | The app directory is not linked in the way `vercel metrics` requires | Run `vercel link --yes --project <project-name-or-id> --cwd <app-dir>`; add `--team <team-id-or-slug>` when known. Passing only `VERCEL_PROJECT_ID` is not enough for route metrics if cwd is unlinked |
 | `NOT_AUTH` | Session expired | Caller exits with "run `vercel login`" |
-| `FORBIDDEN` | 403 — role lacks permission | Skip that endpoint; continue with degraded signal; surface in report |
+| `FORBIDDEN` | 403 — role lacks permission | Stop on project or metrics access failures. For optional endpoints, report the missing data |
 | `RATE_LIMIT` | 429 from API | Treat as "missing data" (no retry implemented yet) |
 | `EXIT_N` | Anything else | Treat as missing data; continue |
-
-The skill never crashes the entire collection on a single endpoint failure. Every catch-block uses `?? null` or `?? {}` so the JSON output is always well-shaped.
 
 ## Real JSON shapes
 
@@ -204,17 +207,11 @@ The direct account billing record is the primary plan signal: `billing.plan` fro
 
 ### `vercel usage --format json`
 
-Use the matched `groupBy.data` project bucket; if none matches, label the breakdown team-wide. `services[].quantity` and `unit` describe consumption. `services[].cost` and `totals.cost` are before credits and discounts, not invoice amounts. `costUnit` applies to both: `USD` or `managed_infrastructure_units` (MIUs). Keep legacy `billedCost` separate. Missing costs (for example, Hobby allowances) are not zero charges.
-
-May return `Error: Costs not found (404)`. Treat that queried error as `USAGE_UNAVAILABLE` and degrade — the skill can still produce a useful report from metrics + scanner. Do not use this explanation when `usageError` is `NOT_COLLECTED_OBSERVABILITY_BLOCKED` or another `NOT_COLLECTED_*` value; those mean the audit stopped before `vercel usage` ran.
+- **Scope:** The collector uses the matching project in `groupBy.data`. Without a match, `usageScope=team` and the breakdown covers the whole team. `usageTeamTotal` always refers to the team, never the project.
+- **Consumption:** Show `services[].quantity` with its `unit`, even for included usage.
+- **Cost:** `services[].cost` and `totals.cost` are before credits and discounts. Use `costUnit` (`USD` or `managed_infrastructure_units`, shown as MIUs). Only legacy `billedCost` defaults to USD. Never add the two kinds of cost or treat missing amounts as zero.
+- **Errors:** `USAGE_UNAVAILABLE` means the query ran but returned no costs, for example `Costs not found (404)`. `NOT_COLLECTED_*` means the query never ran. Neither tells you the plan or invoice amount.
 
 ## Why we avoid stderr grep
 
-CLI error message strings are not stable contracts — they can change between versions. Detecting `OPLUS_REQUIRED` by greping `stderr.includes('Observability Plus')` will break the moment Vercel rewords the message.
-
-`runVercelJson()` therefore:
-1. Always tries to **parse stdout as JSON** first. Most failures emit a structured `{error:{code,message,allowedValues}}` payload that's deterministic.
-2. Only falls back to a lower-case stderr substring match when stdout was not parseable JSON.
-3. Categorizes anything unrecognized as `EXIT_N` and treats it as "missing data, continue."
-
-The skill is correct without precise category detection. The categories exist to give the user better error messages, not to drive control flow.
+CLI messages can change between versions. `runVercelJson()` checks JSON stdout first. Both `error` objects and `status: "error"` or `status: "action_required"` indicate failure, not usage or contract data. When JSON is unavailable, the collector checks stderr. Resolve access and linking errors before treating missing metrics as an Observability Plus issue.

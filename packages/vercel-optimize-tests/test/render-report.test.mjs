@@ -1482,3 +1482,88 @@ test('renderReport: zero and sub-cent pre-credit costs do not imply a net bill',
   assert.match(md, /team-wide — no matching project usage/);
   assert.doesNotMatch(md, /Sandbox Storage|billed|\$0\.00/i);
 });
+
+test('renderReport: shows active included usage and an explicit zero without estimating a bill', async () => {
+  const usage = {
+    costUnit: 'managed_infrastructure_units',
+    services: [
+      { name: 'Edge Requests', quantity: 42, unit: 'requests', cost: 0, included: true },
+      { name: 'Sandbox Storage', quantity: 0, cost: 0 },
+    ],
+    totals: { cost: 0 },
+  };
+  const { stdout } = await renderCli([], [], undefined, { usage, usageScope: 'project' });
+  assert.match(stdout, /Edge Requests \| 42 requests \| Included/);
+  assert.match(stdout, /Total usage cost: 0\.00 MIUs/);
+  assert.doesNotMatch(stdout, /Sandbox Storage|Coverage gaps|\$|billed/i);
+});
+
+test('renderReport: distinguishes an empty cost window from a response without cost data', () => {
+  const usage = { costUnit: 'USD', services: [], totals: { cost: 0 } };
+  const empty = renderReport({ signals: { usage } });
+  assert.match(empty, /Total usage cost: \$0\.00/);
+  assert.doesNotMatch(empty, /did not return|billed/i);
+  const hobby = renderReport({ signals: { usage: { plan: 'hobby', allowances: [] } } });
+  assert.doesNotMatch(hobby, /\$0\.00|Total usage cost|Coverage gaps|Billed cost/);
+});
+
+test('renderReport: shows signed pre-credit adjustments without misleading positive-only shares', () => {
+  const usage = {
+    costUnit: 'USD',
+    services: [{ name: 'Sandbox Storage', cost: 1 }, { name: 'Function Duration', cost: -0.001 }],
+    totals: { cost: 0.999 },
+  };
+  const md = renderReport({ signals: { usage } });
+  assert.match(md, /Function Duration \| >-\$0\.01/);
+  assert.doesNotMatch(md, /Coverage gaps|billed/i);
+});
+
+test('renderReport: uses effective costs for gaps when legacy billed rows round to zero', () => {
+  const usage = {
+    services: [
+      { name: 'Function Duration', billedCost: 0, effectiveCost: 3 },
+      { name: 'Sandbox Storage', billedCost: 1e-10, effectiveCost: 1 },
+    ],
+    totals: { billedCost: 1e-10, effectiveCost: 4 },
+  };
+  const md = renderReport({ signals: { usage } });
+  assert.match(md, /Service \| Effective cost \| Share/);
+  assert.match(md, /Sandbox Storage \| \$1\.00 \| 25\.0%/);
+  assert.doesNotMatch(md, /\| Billed \||100\.0%/);
+});
+
+test('renderReport: legacy billed rows that add up to a cent are not a zero bill', () => {
+  const usage = {
+    services: [
+      { name: 'Function Duration', billedCost: 0.004, effectiveCost: 3 },
+      { name: 'Sandbox Storage', billedCost: 0.004, effectiveCost: 1 },
+    ],
+  };
+  const md = renderReport({ signals: { usage } });
+  assert.match(md, /Sandbox Storage \| <\$0\.01 \| 50\.0%/);
+  assert.doesNotMatch(md, /Net billed cost is|Effective cost/);
+});
+
+test('renderReport: labels organization cost allocations as estimates', () => {
+  const usage = {
+    costAttribution: 'uncalibrated_estimate',
+    costUnit: 'USD',
+    services: [{ name: 'Function Duration', cost: 4 }],
+    totals: { cost: 4 },
+  };
+  const md = renderReport({ signals: { usage, usageScope: 'team' } });
+  assert.match(md, /estimated allocation/i);
+  assert.match(md, /Total usage cost: \$4\.00/);
+  assert.doesNotMatch(md, /billed|amount due/i);
+});
+
+test('renderReport: keeps mixed rows on the reported cost basis and never guesses the unit', () => {
+  const usage = {
+    services: [{ name: 'Sandbox Storage', cost: 1 }, { name: 'Function Duration', billedCost: 12 }],
+    totals: { cost: 3 },
+  };
+  const md = renderReport({ signals: { usage } });
+  assert.match(md, /Total usage cost: 3\.00 \(unit unknown\)/);
+  assert.match(md, /Function Duration \| \(n\/a\)/);
+  assert.doesNotMatch(md, /\$|12\.00|billed|Coverage gaps/i);
+});

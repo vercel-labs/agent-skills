@@ -2,7 +2,7 @@
 
 Cross-agent entry point for the Vercel Optimize skill. The full procedure is in [SKILL.md](./SKILL.md).
 
-Use this skill when the user asks to optimize a Vercel project, reduce a Vercel bill, investigate slow or expensive routes, find caching opportunities, reduce function invocations, or produce a Vercel cost/performance report.
+Use this skill when the user asks to break down Vercel usage, reduce a Vercel bill, investigate slow or expensive routes, find caching opportunities, reduce function invocations, or audit a project's cost and performance.
 
 Do not use it for projects that are not deployed on Vercel, greenfield projects with no traffic, or general code review.
 
@@ -17,10 +17,12 @@ Do not use it for projects that are not deployed on Vercel, greenfield projects 
 ## Procedure
 
 1. Read [SKILL.md](./SKILL.md).
-2. Collect Vercel signals before reading source files.
-3. Gate candidates with deterministic scripts.
-4. Investigate only files named by launched candidates.
-5. Verify recommendations mechanically before rendering the report.
+2. Collect Vercel signals and resolve framework, linking, and account blockers before reporting usage or scanning code.
+3. For usage-only requests, report the breakdown or explain why it's unavailable, then stop. Label team-wide totals. Observability Plus is not required.
+4. For audits without route metrics, share available usage and ask before running the scanner.
+5. Gate candidates with deterministic scripts.
+6. Investigate only files named by launched candidates.
+7. Verify recommendations mechanically before rendering the report.
 
 The hard rules are in [references/doctrine.md](./references/doctrine.md): observability first, deterministic gates, candidate-bound scope, and version-aware citations.
 

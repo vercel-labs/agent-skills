@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -430,6 +430,88 @@ process.exit(66);
     await rm(scratch, { recursive: true, force: true });
   }
 });
+
+async function collectWithBlockedMetrics(t, responses, flags = []) {
+  const scratch = await mkdtemp(join(tmpdir(), 'vo-blocked-metrics-'));
+  t.after(() => rm(scratch, { recursive: true, force: true }));
+  await writeFile(join(scratch, 'package.json'), JSON.stringify({ dependencies: { next: '^15.3.0' } }));
+  await writeFile(join(scratch, 'vercel'), `#!/bin/sh
+echo "$*" >> calls
+case "$1 $2" in
+  '--version '*) echo '62.4.0' ;;
+  'whoami '*) echo '{"team":{"id":"team_test","slug":"fixture"}}' ;;
+  'api /v9/projects/prj_test?teamId=team_test') echo '{"id":"prj_test","name":"site"}' ;;
+  'api /v1/observability/'*) ${responses.configuration ?? `echo '{"disabledProjects":[]}'`} ;;
+  'metrics schema') ${responses.schema ?? `echo '[]'`} ;;
+  'metrics vercel.request.count') ${responses.canary ?? `echo '{"error":{"code":"payment_required"}}'; exit 1`} ;;
+  'contract '*) ${responses.contract ?? `echo '{"context":"fixture"}'`} ;;
+  'usage '*) ${responses.usage ?? `echo '{"context":"fixture","totals":{"cost":5}}'`} ;;
+  *) exit 66 ;;
+esac
+`, { mode: 0o755 });
+  const { stdout, stderr } = await exec('node', [COLLECT, ...flags], {
+    cwd: scratch,
+    env: { ...process.env, PATH: `${scratch}:${process.env.PATH}`, VERCEL_PROJECT_ID: 'prj_test', VERCEL_ORG_ID: 'team_test' },
+  });
+  return { out: JSON.parse(stdout), stderr, calls: await readFile(join(scratch, 'calls'), 'utf-8') };
+}
+
+test('collect-signals: a contract error envelope is not contract data and does not hide scoped usage', async (t) => {
+  const { out, calls, stderr } = await collectWithBlockedMetrics(t, {
+    configuration: `echo '{"error":{"code":"OPLUS_REQUIRED"}}'; exit 1`,
+    contract: `echo '{"status":"error","reason":"invalid_arguments","message":"Invalid option"}'; exit 2`,
+  });
+  assert.match(calls, /^contract .*--scope fixture/m);
+  assert.match(calls, /^usage .*--scope fixture/m);
+  assert.equal(out.contract, null);
+  assert.equal(out.observabilityPlusBlocker, 'no_oplus_probe');
+  assert.equal(out.usageScope, 'team');
+  assert.equal(out.usage.totals.cost, 5);
+  assert.equal(out.usageError, null);
+  assert.equal(out.plan.plan, 'uncertain');
+  assert.match(stderr, /5\.00 \(unit unknown\)/);
+});
+
+for (const [kind, usage] of [
+  ['empty', { services: [] }],
+  ['missing', { services: [{ quantity: 8 }] }],
+  ['mixed', { services: [{ cost: 2 }, { billedCost: 3 }] }],
+  ['mixed daily', { breakdown: { data: [{ services: [{ billedCost: 1 }] }, { cost: 2 }] } }],
+]) {
+  test(`collect-signals: ${kind} service costs do not imply a team total`, async (t) => {
+    const { out, stderr } = await collectWithBlockedMetrics(t, { usage: `echo '${JSON.stringify(usage)}'` });
+    assert.equal(out.usageScope, 'team');
+    assert.equal(out.usageTeamTotal, null);
+    assert.equal(out.plan.plan, 'uncertain');
+    assert.match(stderr, /usage: \(n\/a\) across services/);
+  });
+}
+
+test('collect-signals: a usage action_required envelope is not a team usage breakdown', async (t) => {
+  const { out } = await collectWithBlockedMetrics(t, {
+    usage: `echo '{"status":"action_required","reason":"missing_scope"}'; exit 2`,
+  });
+  assert.equal(out.observabilityPlusBlocker, 'payment_required');
+  assert.equal(out.usage, null);
+  assert.equal(out.usageScope, null);
+  assert.equal(out.usageError, 'missing_scope');
+});
+
+for (const [probe, responses, blocker] of [
+  ['configuration', { configuration: `echo '{"error":{"code":"FORBIDDEN"}}'; exit 1` }, 'forbidden'],
+  ['schema', { schema: `echo '{"status":"error","reason":"project_not_found"}'; exit 2` }, 'project_not_found'],
+  ['canary', { canary: `echo '{"error":{"code":"NOT_AUTH"}}'; exit 1` }, 'forbidden'],
+  ['link', { canary: `echo '{"error":{"code":"link_required"}}'; exit 1` }, 'not_linked'],
+]) {
+  test(`collect-signals: ${probe} scope blocker prevents billing even with the continue flag`, async (t) => {
+    const { out, calls } = await collectWithBlockedMetrics(t, responses, ['--continue-without-observability']);
+    assert.equal(out.observabilityPlusBlocker, blocker);
+    assert.equal(out.usageError, 'NOT_COLLECTED_OBSERVABILITY_BLOCKED');
+    assert.equal(out.usage, null);
+    assert.equal(out.contract, null);
+    assert.doesNotMatch(calls, /^(usage |contract |api \/v2\/)/m);
+  });
+}
 
 test('collect-signals: missing orgId stops before scoped Vercel calls', async () => {
   const scratch = await mkdtemp(join(tmpdir(), 'vo-missing-scope-'));

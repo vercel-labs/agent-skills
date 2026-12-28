@@ -29,7 +29,7 @@ This reference covers everything that happens after recommendations are drafted:
 
 Performance numbers come from `signals.json.metrics.*` — they're observed, not extrapolated. Cite the exact route + metric value.
 
-**Dollar cost: never precise.** Use MAGNITUDE BUCKETS via `lib/impact-magnitude.mjs`'s `impactMagnitude({currentCost, impactTier})`:
+**Projected savings:** Report observed costs in their original units. For estimated dollar savings, use `impactMagnitude({currentCost, impactTier})` from `lib/impact-magnitude.mjs`:
 
 | Estimated reduction (USD) | Magnitude | Customer-facing phrase |
 |---|---|---|
@@ -62,7 +62,7 @@ A recommendation that targets a non-discountable SKU should never frame savings 
 - Traffic varies. A "20% reduction in edge requests" is exact at today's traffic and meaningless next quarter.
 - Pricing changes. Vercel's billing rates move; precise dollar projections rot.
 - The user is smart. They'd rather see "hundreds of dollars per month" with a real metric backing it than `$340/mo` with a hand-wave behind it.
-- The `$-strip` sanitizer enforces this at output time. Any `$N` literal that slips into customer-facing fields is replaced with "the billed cost" before rendering.
+- The `$-strip` sanitizer applies to recommendations, not the usage breakdown.
 
 ## `impactLabel` schema
 
@@ -102,19 +102,20 @@ The agent renders this as the final output of Step 4. The shape is fixed; the co
 
 ## Cost breakdown
 
-For current CLI responses, show `quantity` with `unit`, sort services by `cost`, and label `totals.cost` as usage cost before credits and discounts, not an invoice. Use `costUnit` for every cost including coverage gaps (`USD` or `managed_infrastructure_units`, displayed as MIUs). Do not infer route coverage from these amounts.
+Label the breakdown “this project” or “team-wide” from `usageScope`. Never assign team costs to a project or service totals to routes. Coverage describes which services the skill checks, not which routes it measured.
 
-For legacy responses with `billedCost`:
-
-| Service | Usage | Billed Cost |
+| Service | Usage | Pre-credit cost |
 |---|---|---|
-| (non-zero rows from usage.services, sorted by billedCost desc) |
+| {name} | {quantity} {unit} | {cost} |
 
-Total billed: {usage.totals.billedCost} (we render the precise current cost — we just don't project future precise savings)
+Total usage cost: {usage.totals.cost} before credits and discounts, not an invoice amount.
 
-Omit zero-cost service rows from the table at the same cent precision shown to customers. If every row has `$0.00` billed cost but `effectiveCost` / USD `pricingQuantity` is non-zero, explain that net billed cost is `$0.00` after included credits or allotments and show the effective usage cost table instead. If both billed and effective costs are `$0.00`, replace the table with a concise note that `vercel usage` returned a billing payload but every reported service cost was `$0.00` for the window.
+- Sort by descending `cost`. Omit zero-cost rows only when they show no usage. Keep positive quantities visible, including services marked `Included`. Preserve explicit zero totals and small signed amounts (e.g. `<$0.01` or `>-$0.01`). Missing cost is not zero.
+- Use `costUnit` for rows, totals, and coverage gaps: `$` for `USD`, `MIUs` for `managed_infrastructure_units`. If a pre-credit cost lacks `costUnit`, say “unit unknown”. Never use the consumption unit for cost.
+- For legacy `billedCost`, default to USD, omit zero-cost rows, and label `totals.billedCost` “Total billed”. If billed costs round to zero but `effectiveCost` or USD `pricingQuantity` is positive, explain the credits or allotments and show effective costs instead. If both are zero, say so without a table.
+- Use the same cost basis for coverage as for the breakdown. Skip shares for incomplete or mixed costs, negative adjustments, or rows that don't add up to the total.
 
-If `vercel usage` was queried and unavailable, the cost breakdown is replaced by an observability-derived cost ranking from `metrics.fnGbHrByRoute` + `metrics.fnCpuMsByRoute` + `metrics.fdtByRoute` when those metrics exist. These don't translate directly to dollars — they show *which routes consume the billable units* so the user knows what to attack first. If `usageError` is `NOT_COLLECTED_OBSERVABILITY_BLOCKED` or another `NOT_COLLECTED_*` value, say usage was not collected; do not describe it as a billing-plan or Costs-feature finding.
+If usage is missing, explain `usageError`. `NOT_COLLECTED_*` means the query never ran. Only rank routes if `metrics.fnGbHrByRoute` has data, and report GB-hours, not dollars.
 
 Render Observability status from the actual collection state:
 - `Observability Plus enabled — per-route metrics included` when `observabilityPlusUsable=true`.

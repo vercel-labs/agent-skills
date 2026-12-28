@@ -66,36 +66,78 @@ export function classifyService(serviceName, activeDims) {
 }
 
 export function isPreCreditUsage(usage) {
-  if (typeof usage?.totals?.billedCost === 'number') return false;
-  if (typeof usage?.totals?.cost === 'number') return true;
-  return Array.isArray(usage?.services) && usage.services.some((s) => typeof s.cost === 'number' && s.billedCost == null);
+  if (Number.isFinite(usage?.totals?.billedCost)) return false;
+  if (Number.isFinite(usage?.totals?.cost)) return true;
+  return Array.isArray(usage?.services) && usage.services.some((s) => Number.isFinite(s?.cost) && !Number.isFinite(s.billedCost));
 }
+
+export function usageCostTotal(usage) {
+  const field = isPreCreditUsage(usage) ? 'cost' : 'billedCost';
+  if (Number.isFinite(usage?.totals?.[field])) return usage.totals[field];
+  if (Number.isFinite(usage?.totalCost)) return usage.totalCost;
+  if (!Array.isArray(usage?.services) || !usage.services.length) return null;
+  let total = 0;
+  for (const service of usage.services) {
+    if (!Number.isFinite(service?.[field])) return null;
+    total += service[field];
+  }
+  return total;
+}
+
+export function usageCostUnit(usage) {
+  return usage?.costUnit ?? (isPreCreditUsage(usage) ? null : 'USD');
+}
+
+const HALF_CENT = 0.005;
 
 export function formatCost(value, unit = 'USD') {
   if (!Number.isFinite(value)) return '(n/a)';
-  const tiny = value !== 0 && Math.abs(value) < 0.005;
+  const tiny = value !== 0 && Math.abs(value) < HALF_CENT;
   const bound = tiny ? (value > 0 ? '<' : '>') : '';
-  const amount = tiny ? (value > 0 ? '0.01' : '-0.01') : value.toFixed(2);
-  if (unit === 'USD') return `${bound}$${amount}`;
-  return `${bound}${amount} ${unit === 'managed_infrastructure_units' ? 'MIUs' : unit}`;
+  const sign = value < 0 ? '-' : '';
+  const amount = tiny ? '0.01' : Math.abs(value).toFixed(2);
+  if (unit === 'USD') return `${bound}${sign}$${amount}`;
+  const label = unit === 'managed_infrastructure_units' ? 'MIUs' : unit || '(unit unknown)';
+  return `${bound}${sign}${amount} ${label}`;
+}
+
+export function reportCostBasis(usage) {
+  const costUnit = usageCostUnit(usage);
+  if (isPreCreditUsage(usage)) {
+    return { field: 'cost', costUnit, costLabel: 'Pre-credit cost', costOf: (s) => s.cost, total: usage.totals?.cost };
+  }
+  const services = Array.isArray(usage?.services) ? usage.services : [];
+  const total = usage?.totals?.billedCost;
+  if (!Number.isFinite(total) && !services.some((s) => Number.isFinite(s?.billedCost))) return null;
+
+  const effectiveCost = (s) => s.effectiveCost ?? (costUnit === 'USD' && s.pricingUnit === 'USD' ? s.pricingQuantity : null);
+  const roundsToZero = (cost) => Number.isFinite(cost) && cost >= 0 && cost < HALF_CENT;
+  if (roundsToZero(usageCostTotal(usage)) &&
+      services.every((s) => roundsToZero(s.billedCost)) &&
+      services.some((s) => effectiveCost(s) > 0)) {
+    return { field: 'effectiveCost', costUnit, costLabel: 'Effective cost', costOf: effectiveCost, total: usage.totals?.effectiveCost };
+  }
+  return { field: 'billedCost', costUnit, costLabel: 'Billed cost', costOf: (s) => s.billedCost, total };
 }
 
 export function computeCostCoverage(usage, gates) {
+  const basis = reportCostBasis(usage);
+  if (!basis) return null;
   const services = Array.isArray(usage?.services) ? usage.services : [];
   const activeDims = new Set(
     (gates ?? [])
       .map((g) => g?.metadata?.billingDimension)
       .filter((d) => typeof d === 'string' && d !== 'mixed')
   );
-  const preCredit = isPreCreditUsage(usage);
   let total = 0;
   let covered = 0;
   let uncovered = 0;
   const byFamily = new Map();
 
   for (const s of services) {
-    const billed = Number(preCredit ? s.cost : s.billedCost);
-    if (!Number.isFinite(billed) || billed <= 0) continue;
+    const billed = basis.costOf(s);
+    if (!Number.isFinite(billed) || billed < 0) return null;
+    if (billed === 0) continue;
     total += billed;
     const c = classifyService(s.name, activeDims);
     if (c.covered) {
@@ -110,6 +152,10 @@ export function computeCostCoverage(usage, gates) {
     prev.actionable = prev.actionable && (c.actionable !== false);
     byFamily.set(key, prev);
   }
+
+  // The CLI may sum the same rows in a different order.
+  const roundingError = Number.EPSILON * services.length * total;
+  if (Number.isFinite(basis.total) && Math.abs(total - basis.total) > roundingError) return null;
 
   const uncoveredByFamily = [...byFamily.values()]
     .sort((a, b) => b.billed - a.billed)
@@ -128,7 +174,10 @@ export function computeCostCoverage(usage, gates) {
     ...s,
     share: total > 0 ? s.billed / total : 0,
   }));
-  return { preCredit, costUnit: usage?.costUnit, totalBilled: total, coveredBilled: covered, uncoveredBilled: uncovered, uncoveredByFamily, topGaps };
+  return {
+    preCredit: basis.field === 'cost', costUnit: basis.costUnit, costLabel: basis.costLabel,
+    totalBilled: total, coveredBilled: covered, uncoveredBilled: uncovered, uncoveredByFamily, topGaps,
+  };
 }
 
 export function renderCostCoverageMarkdown(coverage) {
@@ -143,7 +192,7 @@ export function renderCostCoverageMarkdown(coverage) {
   const coveredPct = totalBilled > 0 ? (coveredBilled / totalBilled) * 100 : 0;
   const uncoveredPct = totalBilled > 0 ? (uncoveredBilled / totalBilled) * 100 : 0;
   const cost = (value) => formatCost(value, coverage.costUnit);
-  const label = coverage.preCredit ? 'Pre-credit cost' : 'Billed';
+  const label = coverage.costLabel;
   lines.push(`This skill has checks for **${cost(coveredBilled)} (${coveredPct.toFixed(0)}%)** of the reported cost. **${cost(uncoveredBilled)} (${uncoveredPct.toFixed(0)}%)** falls outside those checks. The largest actionable gaps are:`);
   lines.push('');
   lines.push(`| Service | ${label} | Share | Family | Coverage |`);
