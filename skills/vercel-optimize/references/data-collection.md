@@ -53,6 +53,7 @@ The merged `signals.json` has this top-level shape:
   "plan": { "plan": "hobby" | "pro" | "enterprise" | "uncertain", "reason": "..." },
   "project": { /* /v9/projects/:id response; team-owned projects include ?teamId */ },
   "contract": { "context": "...", "commitments": [], "totalCommitments": 0 },
+  "billing": { "kind": "closed" | "partial", "usage": { /* scoped usage */ }, "usageScope": "project" | "team", "previous": { "period": { "from": "...", "to": "..." }, "total": 0 } | null } | null,
   "usage": { /* vercel usage --format json --group-by project, or null */ },
   "usageScope": "project" | "team" | null,
   "usageTeamTotal": number | null,
@@ -66,7 +67,7 @@ The merged `signals.json` has this top-level shape:
 
 All metric queries use the same `timeWindow` constant (`14d`) — defined as `TIME_WINDOW` in [lib/queries.mjs](../lib/queries.mjs) and covered by the repo test suite. Mixing windows silently produces incompatible rollups; never pin a per-query `since`.
 
-All Vercel CLI commands that accept scope must use `commandScope.cliScope` (`--scope <team-slug-or-username>`). Linked project files often contain raw `team_...` or `usr_...` IDs, but several CLI subcommands silently fall back to the current team when `--scope` receives a raw account ID. `collect-signals.mjs` resolves raw team IDs to slugs and raw user IDs to usernames before running `vercel metrics`, `vercel usage`, or `vercel contract`; `deep-dive.mjs` reuses the same scope for follow-up metric queries. If the project link lacks an owner account or the CLI-safe scope cannot be resolved, stop and ask the user which Vercel project and team/personal scope they want audited. Do not infer scope from the current `vercel whoami` team.
+All Vercel CLI commands that accept scope must use `commandScope.cliScope` (`--scope <team-slug-or-username>`). Linked project files often contain raw `team_...` or `usr_...` IDs, but several CLI subcommands silently fall back to the current team when `--scope` receives a raw account ID. `collect-signals.mjs` resolves raw team IDs to slugs and raw user IDs to usernames before running `vercel metrics`, `vercel usage`, or `vercel billing`; `deep-dive.mjs` reuses the same scope for follow-up metric queries. If the project link lacks an owner account or the CLI-safe scope cannot be resolved, stop and ask the user which Vercel project and team/personal scope they want audited. Do not infer scope from the current `vercel whoami` team.
 
 Downstream consumers reference `signals.<field>` paths verbatim. Bumping `schemaVersion` is required when any consumed path is renamed or removed.
 
@@ -78,13 +79,14 @@ Downstream consumers reference `signals.<field>` paths verbatim. Bumping `schema
 | CLI version | `vercel --version` | Everything | Exit with "upgrade to v53+" — v53 is the skill's compatibility floor |
 | Project ID + Org ID | `.vercel/repo.json` (newer) or `.vercel/project.json` (legacy) → `VERCEL_PROJECT_ID` + `VERCEL_ORG_ID` → argv. When the user passes a project ID and multi-project `repo.json` contains exactly one matching entry, the collector uses that entry's owner account. | Everything | Exit with "run `vercel link` or pass projectId". Multi-project `repo.json` without an explicit matching project ID, or any project ID without owner account scope, is ambiguous; ask the user to clarify the intended project/account |
 | Framework support | local `package.json` via `detectStack()` + `classifyFrameworkSupport()` | Code-backed route recommendations | Stop before metric fan-out on unsupported frameworks unless the user chooses `--continue-unsupported-framework` |
-| CLI command scope | `vercel whoami --format json`, then `vercel api /v2/teams/:orgId` when a linked `team_...` ID must be converted to a slug | Keeps `vercel metrics`, `vercel usage`, and `vercel contract` on the linked project's account instead of the user's current/personal scope | `PROJECT_SCOPE_UNRESOLVED` or `SCOPE_UNRESOLVED`; stop and ask the user to clarify the intended project/account, then re-link under the intended team or personal account |
+| CLI command scope | `vercel whoami --format json`, then `vercel api /v2/teams/:orgId` when a linked `team_...` ID must be converted to a slug | Keeps `vercel metrics`, `vercel usage`, and `vercel billing` on the linked project's account instead of the user's current/personal scope | `PROJECT_SCOPE_UNRESOLVED` or `SCOPE_UNRESOLVED`; stop and ask the user to clarify the intended project/account, then re-link under the intended team or personal account |
 | Project/scope verification | `vercel api /v9/projects/:id?teamId=<orgId>` for team-owned projects; omit `teamId` for `usr_...` user-owned projects | Proves the resolved account can read the resolved project before Observability Plus or billing conclusions | `PROJECT_SCOPE_MISMATCH`; stop and ask the user to confirm the exact project and team/personal scope. Do not report Observability Plus as missing until this check passes |
 | Observability Plus configuration | Vercel CLI/API probe plus one metric access check; user-owned projects skip the team configuration endpoint and rely on the scoped metrics probe | All `metrics.*` signals | Skip metric queries, not scoped usage, when the account lacks Observability Plus or this project is disabled |
 | Observability Plus metrics access | One canary `vercel metrics vercel.request.count --since 14d --limit 1`, then full fan-out only if it succeeds | All `metrics.*` signals | Set `observabilityPlusUsable=false` with blocker detail; still collect scoped usage unless the blocker indicates a linking or authorization problem |
 | Project config | Verified project API response from project/scope verification | Fluid Compute, BotID, Speed Insights, security flags | Stop on ownership mismatch; otherwise gates that need missing optional fields skip |
-| Plan tier | `vercel api /v2/teams/:orgId` (or `/v2/user` for user-owned projects) → `billing.plan`, then scoped `vercel contract --format json` fallback → `inferPlan()` | Cost-context framing only | `plan="uncertain"`; pre-credit `cost` does not establish a paid plan |
-| Billing usage | Scoped `vercel usage --format json --from <14d> --to <today> --group-by project` | Usage breakdown, billing-driven candidates | `usage=null` with `usageError` if unavailable; `NOT_COLLECTED_*` if preflight stopped the query |
+| Plan tier | `vercel api /v2/teams/:orgId` (or `/v2/user` for user-owned projects) → `billing.plan`, then legacy `vercel contract --format json` fallback → `inferPlan()` | Cost-context framing only | `plan="uncertain"`; pre-credit `cost` does not establish a paid plan |
+| Billing cycles | Scoped `vercel billing usage --group-by project --json` and `vercel billing invoices list` / `inspect` | Report and compare complete billing periods | Use the current cycle to date when history is unavailable |
+| Performance usage | Scoped `vercel usage --format json --from <14d> --to <today> --group-by project` | Performance gates and fallback usage | `usage=null` with `usageError` if unavailable; `NOT_COLLECTED_*` if preflight stopped the query |
 | Stack | local `package.json` + dir scan | Version-aware citation filtering, scanner gating | "unknown" framework → all framework-specific citations filtered |
 | `metrics.fnDurationP95ByRoute` | `vercel metrics vercel.function_invocation.function_duration_ms -a p95 --group-by route --since 14d` | `slow_route`, `platform_fluid_compute` gates | `{ok:false}`; gate emits no candidates |
 | `metrics.requestsByRouteCache` | `vercel metrics vercel.request.count --group-by route --group-by cache_result --since 14d` | `uncached_route`, traffic-total computation | `{ok:false}` |
@@ -119,8 +121,8 @@ Downstream consumers reference `signals.<field>` paths verbatim. Bumping `schema
 | Code | Meaning | Skill behavior |
 |---|---|---|
 | `unsupported_framework` | Detected framework cannot reliably map Vercel route metrics back to source files | Stop before metric fan-out; ask whether to continue with a limited platform/scanner audit |
-| `PROJECT_SCOPE_UNRESOLVED` | The project was found without an owner account, or `.vercel/repo.json` contains multiple linked projects and no explicit matching project ID was supplied | Stop before `vercel metrics`, `vercel usage`, or `vercel contract`; ask the user which Vercel project and team/personal scope to audit |
-| `SCOPE_UNRESOLVED` | The linked project belongs to a specific team/user, but the collector could not resolve a CLI-safe `--scope` value | Stop before `vercel metrics`, `vercel usage`, or `vercel contract`; ask the user to switch/re-link with the correct team |
+| `PROJECT_SCOPE_UNRESOLVED` | The project was found without an owner account, or `.vercel/repo.json` contains multiple linked projects and no explicit matching project ID was supplied | Stop before `vercel metrics`, `vercel usage`, or `vercel billing`; ask the user which Vercel project and team/personal scope to audit |
+| `SCOPE_UNRESOLVED` | The linked project belongs to a specific team/user, but the collector could not resolve a CLI-safe `--scope` value | Stop before `vercel metrics`, `vercel usage`, or `vercel billing`; ask the user to switch/re-link with the correct team |
 | `PROJECT_SCOPE_MISMATCH` | The resolved team/personal account cannot read the resolved project, or the project API returns a different owner/project | Stop before Observability Plus, metrics, usage, or contract checks; ask the user to confirm the exact Vercel project and team/personal scope |
 | `forbidden`, `project_not_found`, `not_linked` | The configuration, schema, or canary check found an access or linking problem | Stop before usage and contract collection. `usageError=NOT_COLLECTED_OBSERVABILITY_BLOCKED` even with `--continue-without-observability`. Fix access or linking and rerun |
 | `no_oplus_probe`, `payment_required`, `project_disabled`, `daily_quota_exceeded`, `all_failed_other`, `no_traffic` | Route metrics are unavailable or empty | Collect scoped usage. For audits only, follow [the blocker instructions](observability-plus.md) before scanning |
@@ -195,7 +197,7 @@ Top-level keys relevant to the skill (real, verified):
 
 Calling without `?teamId=` returns 404 when the project belongs to a team other than the user's `currentTeam`. For user-owned projects (`orgId` starts with `usr_`), omit `teamId` and let the CLI use the authenticated user context.
 
-### `vercel contract --format json`
+### Legacy `vercel contract --format json` (before CLI 66.6.0)
 
 ```jsonc
 { "context": "example-team", "commitments": [], "totalCommitments": 0 }
@@ -204,6 +206,12 @@ Calling without `?teamId=` returns 404 when the project belongs to a team other 
 The direct account billing record is the primary plan signal: `billing.plan` from `vercel api /v2/teams/:orgId` or `vercel api /v2/user` is expected to be `hobby`, `pro`, or `enterprise`.
 
 `vercel contract` is only a fallback. `commitments[]` field names are not stable, so `inferPlan()` tries `category`, `commitmentCategory`, and `type`; category `Spend` means Pro and `Usage` means Enterprise. Empty commitments no longer imply Hobby by themselves.
+
+### Billing cycles
+
+`billing` uses the start of the current subscription period from `vercel billing usage`. The collector checks up to four recent invoices for consecutive monthly line-item periods ending at that boundary. It queries each period using the exact timestamps with `--since` and `--until`. Raw invoices stay out of the signals file.
+
+`billing.previous` contains the preceding cycle's cost only for matching scopes, units and attribution. Missing or ambiguous dates leave the report on the latest verified cycle or the current partial cycle. Hobby and older CLIs can fall back to `usage`, the performance window.
 
 ### `vercel usage --format json`
 

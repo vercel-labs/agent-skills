@@ -20,7 +20,8 @@ export function renderReport({ recommendations = [], gated = [], abstentions = [
 
   const projectName = opts.projectName ?? signals.project?.name ?? '<project>';
   const stack = signals.stack ?? signals.codebase?.stack ?? {};
-  const usage = signals.usage ?? null;
+  const costs = signals.billing ?? signals;
+  const usage = costs.usage ?? null;
   const plan = signals.plan ?? { plan: 'unknown', reason: '(not detected)' };
 
   // Sub-agents don't always propagate o11ySignal/aliasRoutes — look them up by candidateRef and canonicalize the displayed ref.
@@ -43,9 +44,15 @@ export function renderReport({ recommendations = [], gated = [], abstentions = [
   }
   lines.push('');
 
-  lines.push(...renderCostHeader(signals));
+  lines.push(...renderCostHeader(costs));
   lines.push('');
-  lines.push(...renderCostBreakdown(usage, signals));
+  lines.push(...renderCostBreakdown(usage, costs));
+  const previous = signals.billing?.previous;
+  if (previous) {
+    const delta = usage.totals.cost - previous.total;
+    const cost = (amount) => formatCost(amount, usage.costUnit);
+    lines.push('', `Previous cycle (${previous.period.from} → ${previous.period.to}): ${cost(previous.total)}. Change: ${delta > 0 ? '+' : ''}${cost(delta)}.`);
+  }
   if (usage) {
     const coverage = computeCostCoverage(usage, registeredGates);
     lines.push(...renderCostCoverageMarkdown(coverage));
@@ -320,12 +327,15 @@ function renderMetadataLine(stack, plan, usage, signals = {}) {
   const period = usage?.period
     ? `${usage.period.from ?? '?'} → ${usage.period.to ?? '?'}`
     : '(unavailable)';
+  const billing = signals.billing?.kind === 'closed' ? `Last closed cycle: ${period}`
+    : signals.billing?.kind === 'partial' ? `Cycle to date since ${usage.period.from}`
+    : `Usage: ${period}`;
   const oplusLabel = observabilityLabel(signals, usage);
   // Plan-inference reason is debug detail — only surface when plan is uncertain.
   const planLabel = plan.plan === 'uncertain'
     ? `${plan.plan} (${plan.reason ?? 'no signal'})`
     : (plan.plan ?? 'unknown');
-  return `**Stack**: ${stackParts}  ·  **Plan**: ${planLabel}  ·  **Period**: ${period}  ·  **Observability**: ${oplusLabel}`;
+  return `**Stack**: ${stackParts}  ·  **Plan**: ${planLabel}  ·  ${billing}  ·  **Performance window**: ${signals.timeWindow ?? '14d'}  ·  **Observability**: ${oplusLabel}`;
 }
 
 function observabilityLabel(signals, usage) {

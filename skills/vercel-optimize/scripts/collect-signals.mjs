@@ -15,6 +15,7 @@ import {
   getAccountPlan,
   getContract,
   getUsage,
+  getBillingCycles,
   filterUsageByProject,
   inferPlan,
   queryMetric,
@@ -235,10 +236,11 @@ async function main() {
     log('continuing after Observability Plus blocker because --continue-without-observability was set');
   }
 
-  log('pulling account plan + contract + usage in parallel…');
+  log('pulling account plan and recent usage…');
+  const supportsContract = cli[0] < 66 || (cli[0] === 66 && cli[1] < 6);
   const [accountPlan, contract, usageResult] = await Promise.all([
     getAccountPlan(project.orgId || scope),
-    getContract(scope),
+    supportsContract ? getContract(scope) : null,
     getUsage({ days: 14, scope }),
   ]);
 
@@ -250,9 +252,9 @@ async function main() {
   if (usageResult?.ok) {
     usage = usageResult.data;
     const contractContext = contract?.context;
-    if (usage?.context && contractContext && usage.context !== contractContext) {
+    if (usage?.context && (usage.context !== scope || (contractContext && usage.context !== contractContext))) {
       usageContextMismatch = true;
-      log(`usage: WARNING context mismatch — returned context=${usage.context} but project team=${contractContext}; treating usage as unavailable for this project`);
+      log(`usage: WARNING context mismatch — returned context=${usage.context} but expected scope=${scope}; treating usage as unavailable for this project`);
       usage = null;
     } else {
       const teamCosts = usageWithServiceRows(usage);
@@ -275,6 +277,9 @@ async function main() {
     log(`usage: unavailable (${usageResult?.code ?? 'unknown'})`);
   }
 
+  const billing = usage && accountPlan.plan !== 'hobby' && usage.plan !== 'hobby'
+    ? await getBillingCycles(scope, project.projectId, projectCfg?.name)
+    : null;
   const planInfo = inferPlan(contract, { accountPlan, usageTotalCost: billedCost });
   log(`plan=${planInfo.plan} (${planInfo.reason})`);
 
@@ -321,6 +326,7 @@ async function main() {
     plan: planInfo,
     project: projectCfg,
     contract,
+    billing,
     usage,
     usageScope,
     usageTeamTotal,

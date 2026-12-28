@@ -19,11 +19,13 @@ Manual install: copy `skills/vercel-optimize` into `.agents/skills/vercel-optimi
 ## Requirements
 
 - Node.js 20+
-- Vercel CLI with `vercel metrics`, `vercel usage`, `vercel contract`, and `vercel api` support (`npm i -g vercel@latest`). The skill enforces v53+ as its compatibility floor.
+- Vercel CLI with `vercel metrics`, `vercel usage`, and `vercel api` support (`npm i -g vercel@latest`). The skill enforces v53+ as its compatibility floor.
 - Authenticated Vercel CLI session (`vercel login`)
-- Linked Vercel project directory (`vercel link`) for route metrics. `VERCEL_PROJECT_ID` can resolve project config, but it does not replace directory linkage for `vercel metrics`. The project must resolve to a CLI-safe team or personal scope so `vercel metrics`, `vercel usage`, and `vercel contract` all run against the same account.
+- Linked Vercel project directory (`vercel link`) for route metrics. `VERCEL_PROJECT_ID` can resolve project config, but it does not replace directory linkage for `vercel metrics`. The project must resolve to a CLI-safe team or personal scope so `vercel metrics`, `vercel usage`, and `vercel billing` all run against the same account.
 - Observability Plus for metric-backed route ranking
 - Code-backed recommendation coverage is strongest for Next.js and SvelteKit, supported for Nuxt route mapping with generic checks, and limited for Astro. Hono, Remix, and unknown frameworks pause up front.
+
+With invoice access and a CLI that supports `vercel billing`, the report compares the last two complete billing cycles when available. Otherwise it labels the available usage window. Performance metrics cover the last 14 days.
 
 Usage breakdowns don't require Observability Plus. The skill shows project usage when available and labels team-wide totals. If you request an audit without route metrics, it asks before scanning code. The scanner can find issues that don't depend on traffic, but it can't rank routes or prove savings.
 

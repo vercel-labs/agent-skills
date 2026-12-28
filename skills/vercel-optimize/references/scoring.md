@@ -97,10 +97,13 @@ The agent renders this as the final output of Step 4. The shape is fixed; the co
 
 **Stack**: {framework}@{frameworkVersion} | {router} | {orm}
 **Plan**: {plan.plan} ({plan.reason})
-**Period**: {usage.period.from} → {usage.period.to}
+**Billing**: {last closed cycle dates or cycle to date}
+**Performance window**: {timeWindow}
 **Observability**: {observability status}
 
 ## Cost breakdown
+
+Use `billing.usage` and `billing.usageScope` for this section. Compare the previous cycle only when `billing.previous` is present. Otherwise omit the comparison. If `billing` is unavailable, show the actual `usage.period` instead.
 
 Label the breakdown “this project” or “team-wide” from `usageScope`. Never assign team costs to a project or service totals to routes. Coverage describes which services the skill checks, not which routes it measured.
 

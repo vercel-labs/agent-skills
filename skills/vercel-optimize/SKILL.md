@@ -19,9 +19,9 @@ Core doctrine: read [references/doctrine.md](references/doctrine.md) if any rule
 
 ## Prerequisites
 
-- Vercel CLI v53+ with `vercel metrics`, `vercel usage`, `vercel contract`, and `vercel api`.
+- Vercel CLI v53+ with `vercel metrics`, `vercel usage`, and `vercel api`.
 - Authenticated CLI session: `vercel login`.
-- Linked app directory: `vercel link`. `VERCEL_PROJECT_ID` can help resolve project config, but `vercel metrics` still requires directory linkage. The link or environment must include the intended project org/team/user scope so the collector can resolve a CLI-safe `--scope` and keep `vercel metrics`, `vercel usage`, and `vercel contract` on the same account.
+- Linked app directory: `vercel link`. `VERCEL_PROJECT_ID` can help resolve project config, but `vercel metrics` still requires directory linkage. The link or environment must include the intended project org/team/user scope so the collector can resolve a CLI-safe `--scope` and keep `vercel metrics`, `vercel usage`, and `vercel billing` on the same account.
 - Node.js 20+.
 - Observability Plus for route-level metric-backed recommendations.
 
@@ -69,9 +69,9 @@ node scripts/collect-signals.mjs [projectId] > "$RUN_DIR/vercel-signals.json" 2>
 node -e 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))' "$RUN_DIR/vercel-signals.json"
 ```
 
-Collection details, schemas, metric IDs, and degradation behavior live in [references/data-collection.md](references/data-collection.md). The metric registry is [lib/queries.mjs](lib/queries.mjs); keep all queries on the shared 14-day window.
+Collection details, schemas, metric IDs, and degradation behavior live in [references/data-collection.md](references/data-collection.md). The metric registry is [lib/queries.mjs](lib/queries.mjs); keep performance queries on the shared 14-day window.
 
-`collect-signals.mjs` verifies that the account can read the linked project before checking Observability Plus. Always run `vercel usage`, `vercel metrics`, and `vercel contract` with the same `--scope` from `commandScope.cliScope`. Otherwise, personal usage can appear alongside team project metrics.
+`collect-signals.mjs` verifies that the account can read the linked project before checking Observability Plus. Always run `vercel usage`, `vercel metrics`, and `vercel billing` with the same `--scope` from `commandScope.cliScope`. Otherwise, personal usage can appear alongside team project metrics.
 
 If scope is unclear, stop. Never guess from `vercel whoami`. Confirm the project and owner through the link, an exact match in `.vercel/repo.json`, or both `VERCEL_PROJECT_ID` and `VERCEL_ORG_ID` before rerunning collection.
 
@@ -86,7 +86,7 @@ Please confirm the Vercel project name or ID and the team slug/name, or tell me 
 ### 1.1 Check access before reporting usage or scanning
 
 ```bash
-jq '{frameworkSupportBlocker, observabilityPlusUsable, observabilityPlusBlocker, observabilityPlusBlockerDetail, usageScope, usageError}' "$RUN_DIR/vercel-signals.json"
+jq '{frameworkSupportBlocker, observabilityPlusUsable, observabilityPlusBlocker, observabilityPlusBlockerDetail, usageScope, usageError, billingPeriod: .billing.kind}' "$RUN_DIR/vercel-signals.json"
 ```
 
 - `NOT_COLLECTED_UNSUPPORTED_FRAMEWORK`: use the unsupported-framework prompt above.
@@ -95,7 +95,9 @@ jq '{frameworkSupportBlocker, observabilityPlusUsable, observabilityPlusBlocker,
 
 ### 1.2 Report usage
 
-Use `usage` in `vercel-signals.json` for the breakdown:
+For billing, use `billing.usage` and `billing.usageScope` in `vercel-signals.json`. Show the dates. `closed` is the last completed cycle. Compare its usage cost with `billing.previous.total` only when present. `partial` is the current cycle to date. For a specific period, use the requested dates with `vercel billing usage --since ... --until ...`.
+
+If `billing` is missing, label `usage` with its actual dates. Never present the 14-day performance window as a billing cycle.
 
 - Label `usageScope=team` as team-wide. Never attribute team totals to this project or service totals to a route.
 - Show positive `quantity` with `unit` even when `cost` is zero. Report `cost` in `costUnit` before credits and discounts, not as an invoice. Never guess a missing unit or treat a missing cost as zero.

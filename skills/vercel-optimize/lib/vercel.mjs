@@ -519,16 +519,95 @@ export async function getProjectConfig(projectId, orgId) {
   return r.ok ? r.data : { error: r.code, stderr: r.stderr };
 }
 
+function isMonthlyPeriod(start, end) {
+  const from = new Date(start);
+  const to = new Date(end);
+  const lastDay = (date) => new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).getUTCDate();
+  const day = Math.max(from.getUTCDate(), to.getUTCDate());
+  const hours = (end - start) / 3600000;
+  // A month-end renewal can land on February 28 and then March 31.
+  return from.getUTCDate() === Math.min(day, lastDay(from)) &&
+    to.getUTCDate() === Math.min(day, lastDay(to)) &&
+    Math.abs(hours - Math.round(hours / 24) * 24) <= 1;
+}
+
+// Anchor at the current usage subscription, not invoice issue dates. One invoice
+// can include both last month's usage and next month's subscription fees.
+async function closedBillingPeriods(scope, start) {
+  const list = await runVercelJson(scopedArgs(['billing', 'invoices', 'list', '--limit', '4', '--json'], scope));
+  if (!list.ok || !Array.isArray(list.data.invoices)) return [];
+  const lines = [];
+  for (const invoice of list.data.invoices) {
+    const id = invoice?.id;
+    if (!/^inv_[a-zA-Z0-9_-]+$/.test(id)) continue;
+    const result = await runVercelJson(scopedArgs(['billing', 'invoices', 'inspect', id, '--json'], scope));
+    if (!result.ok) break;
+    const items = result.data.invoice?.lineItems;
+    if (Array.isArray(items)) lines.push(...items.filter(item => item?.periodStart && item.periodEnd));
+  }
+  const periods = [];
+  let end = Date.parse(start);
+  while (periods.length < 2) {
+    const starts = new Map();
+    for (const { periodStart, periodEnd } of lines) {
+      if (Date.parse(periodEnd) !== end) continue;
+      const from = Date.parse(periodStart);
+      // Ignore short prorations and annual fees. Allow one hour for DST.
+      const hours = (end - from) / 3600000;
+      if (hours >= 28 * 24 - 1 && hours <= 31 * 24 + 1) {
+        starts.set(from, { from: periodStart, to: periodEnd });
+      }
+    }
+    if (starts.size !== 1) break;
+    const [[from, period]] = starts;
+    if (!isMonthlyPeriod(from, end)) break;
+    periods.push(period);
+    end = from;
+  }
+  return periods;
+}
+
+export async function getBillingCycles(scope, projectId, projectName) {
+  async function readUsage(period) {
+    const args = ['billing', 'usage', '--json', '--group-by', 'project'];
+    if (period) args.push('--since', period.from, '--until', period.to);
+    const result = await runVercelJson(scopedArgs(args, scope));
+    const data = result.data;
+    if (!result.ok || data.context !== scope || !data.period) return null;
+    if (!(Date.parse(data.period.from) < Date.parse(data.period.to))) return null;
+    if (period && (Date.parse(data.period.from) !== Date.parse(period.from) ||
+                   Date.parse(data.period.to) !== Date.parse(period.to))) return null;
+    const { filtered } = filterUsageByProject(data, projectId, projectName);
+    return { usage: filtered ?? data, usageScope: filtered ? 'project' : 'team' };
+  }
+
+  const current = await readUsage();
+  if (!current || current.usage.plan === 'hobby') return null;
+  const start = current.usage.period.from;
+  const [latest, prior] = await closedBillingPeriods(scope, start);
+  const closed = latest && await readUsage(latest);
+  if (!closed) return { ...current, kind: 'partial', previous: null };
+
+  const previous = prior && await readUsage(prior);
+  const comparable = previous && previous.usageScope === closed.usageScope &&
+    closed.usage.costUnit && previous.usage.costUnit === closed.usage.costUnit &&
+    previous.usage.costAttribution === closed.usage.costAttribution &&
+    Number.isFinite(closed.usage.totals?.cost) && Number.isFinite(previous.usage.totals?.cost);
+  return {
+    ...closed, kind: 'closed',
+    previous: comparable ? { period: prior, total: previous.usage.totals.cost } : null,
+  };
+}
+
 // USAGE_UNAVAILABLE distinguishes "no Costs feature" from genuine emptiness.
 export async function getUsage({ days = 14, scope, groupByProject = true } = {}) {
   const toDate = new Date();
   const fromDate = new Date(toDate.getTime() - days * 86400000);
-  const fmt = (d) => d.toISOString().slice(0, 10);
   const args = [
     'usage',
     '--format', 'json',
-    '--from', fmt(fromDate),
-    '--to', fmt(toDate),
+    '--from', fromDate.toISOString(),
+    '--to', toDate.toISOString(),
   ];
   // The CLI rejects --breakdown with --group-by. Project grouping is higher
   // value for this skill because every recommendation must be project-scoped.

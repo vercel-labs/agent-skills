@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { renderReport } from '../../../skills/vercel-optimize/lib/render-report.mjs';
 
 const exec = promisify(execFile);
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -438,13 +439,15 @@ async function collectWithBlockedMetrics(t, responses, flags = []) {
   await writeFile(join(scratch, 'vercel'), `#!/bin/sh
 echo "$*" >> calls
 case "$1 $2" in
-  '--version '*) echo '62.4.0' ;;
+  '--version '*) echo '${responses.version ?? '62.4.0'}' ;;
   'whoami '*) echo '{"team":{"id":"team_test","slug":"fixture"}}' ;;
   'api /v9/projects/prj_test?teamId=team_test') echo '{"id":"prj_test","name":"site"}' ;;
   'api /v1/observability/'*) ${responses.configuration ?? `echo '{"disabledProjects":[]}'`} ;;
   'metrics schema') ${responses.schema ?? `echo '[]'`} ;;
   'metrics vercel.request.count') ${responses.canary ?? `echo '{"error":{"code":"payment_required"}}'; exit 1`} ;;
   'contract '*) ${responses.contract ?? `echo '{"context":"fixture"}'`} ;;
+  'billing usage') ${responses.billing ?? 'exit 66'} ;;
+  'billing invoices') ${responses.invoices ?? 'exit 66'} ;;
   'usage '*) ${responses.usage ?? `echo '{"context":"fixture","totals":{"cost":5}}'`} ;;
   *) exit 66 ;;
 esac
@@ -455,6 +458,95 @@ esac
   });
   return { out: JSON.parse(stdout), stderr, calls: await readFile(join(scratch, 'calls'), 'utf-8') };
 }
+
+const cycles = ['2026-01-17T08:00:00Z', '2026-02-17T08:00:00Z', '2026-03-17T07:00:00Z', '2026-04-17T07:00:00Z'];
+
+function billingResponses(previous = {}, invoices) {
+  const usage = (i, cost) => JSON.stringify({
+    context: 'fixture', costUnit: 'USD', period: { from: cycles[i], to: cycles[i + 1] },
+    totals: { cost: 900 }, groupBy: { dimension: 'project', data: [{ name: 'site',
+      totals: { cost }, services: [{ name: 'Build Minutes', cost }],
+    }] }, ...(i === 0 ? previous : {}),
+  });
+  return {
+    version: '69.6.1',
+    billing: `case "$*" in
+      *'--since ${cycles[1]} --until ${cycles[2]}'*) echo '${usage(1, 30)}' ;;
+      *'--since ${cycles[0]} --until ${cycles[1]}'*) echo '${usage(0, 20)}' ;;
+      *--since*) exit 1 ;;
+      *) echo '${usage(2, 7)}' ;;
+    esac`,
+    invoices: invoices ?? `case "$3 $4" in
+      'list '*) echo '{"invoices":[{"id":"inv_new"},{"id":"inv_old"}]}' ;;
+      'inspect inv_new') echo '{"invoice":{"lineItems":[{"periodStart":"${cycles[2]}","periodEnd":"${cycles[3]}"},{"periodStart":"${cycles[1]}","periodEnd":"${cycles[2]}"}]}}' ;;
+      'inspect inv_old') echo '{"invoice":{"lineItems":[{"periodStart":"${cycles[0]}","periodEnd":"${cycles[1]}"}]}}' ;;
+    esac`,
+  };
+}
+
+test('closed billing cycles follow invoice boundaries independently of the performance window', async (t) => {
+  const { out, calls } = await collectWithBlockedMetrics(t, billingResponses());
+  assert.equal(out.timeWindow, '14d');
+  assert.match(calls, /metrics vercel.request.count .*--since 14d/);
+  for (const call of calls.split('\n').filter(line => line.startsWith('billing '))) assert.match(call, /--scope fixture/);
+  assert.doesNotMatch(calls, /^contract /m);
+  assert.equal(out.billing.kind, 'closed');
+  assert.equal(out.billing.usageScope, 'project');
+  assert.equal(out.billing.usage.totals.cost, 30);
+  assert.equal(out.billing.previous.total, 20);
+  const md = renderReport({ signals: out });
+  assert.match(md, /Last closed cycle/);
+  assert.match(md, /Total usage cost: \$30\.00/);
+  assert.match(md, /Previous cycle.*\$20\.00.*\+\$10\.00/);
+  assert.doesNotMatch(md, /\$900|\$7\.00|inv_new/);
+  assert.doesNotMatch(JSON.stringify(out), /inv_new|lineItems/);
+});
+
+test('invoice access denied: show cycle to date without guessing a previous month', async (t) => {
+  const { out, calls } = await collectWithBlockedMetrics(t, billingResponses({}, `echo '{"error":{"code":"FORBIDDEN"}}'; exit 1`));
+  assert.equal(out.billing.kind, 'partial');
+  assert.equal(out.billing.usage.totals.cost, 7);
+  assert.doesNotMatch(calls, /billing usage .*--since/);
+  const md = renderReport({ signals: out });
+  assert.match(md, /Cycle to date/);
+  assert.doesNotMatch(md, /Previous cycle|Last closed cycle/);
+});
+
+for (const [reason, row] of Object.entries({ scope: { groupBy: null }, account: { context: 'other' }, unit: { costUnit: 'managed_infrastructure_units' }, dates: { period: null } })) {
+  test(`skip billing comparison across mismatched ${reason}`, async (t) => {
+    const { out } = await collectWithBlockedMetrics(t, billingResponses(row));
+    assert.equal(out.billing.kind, 'closed');
+    assert.equal(out.billing.previous, null);
+    assert.doesNotMatch(renderReport({ signals: out }), /Previous cycle/);
+  });
+}
+
+test('unrelated, partial and ambiguous invoice periods cannot stand in for a closed cycle', async (t) => {
+  const lineItems = ['2026-03-05T07:00:00Z', '2026-02-17T08:00:00Z', '2026-02-16T08:00:00Z'].map(periodStart => ({ periodStart, periodEnd: cycles[2] }));
+  const invoices = `case "$3" in
+    list) echo '{"invoices":[{"id":"inv_1"}]}' ;;
+    inspect) echo '${JSON.stringify({ invoice: { lineItems } })}' ;;
+  esac`;
+  const { out, calls } = await collectWithBlockedMetrics(t, billingResponses({}, invoices));
+  assert.equal(out.billing.kind, 'partial');
+  assert.doesNotMatch(calls, /billing usage .*--since/);
+});
+
+test('a 28-day proration in a 31-day cycle is not a complete month', async (t) => {
+  const invoices = `case "$3" in
+    list) echo '{"invoices":[{"id":"inv_1"}]}' ;;
+    inspect) echo '{"invoice":{"lineItems":[{"periodStart":"2026-02-17T08:00:00Z","periodEnd":"${cycles[2]}"},{"periodStart":"2026-01-20T08:00:00Z","periodEnd":"${cycles[1]}"}]}}' ;;
+  esac`;
+  const { out, calls } = await collectWithBlockedMetrics(t, billingResponses({}, invoices));
+  assert.equal(out.billing.kind, 'closed');
+  assert.doesNotMatch(calls, /--since 2026-01-20/);
+});
+
+test('Hobby rolling allowances do not trigger invoice history', async (t) => {
+  const { out, calls } = await collectWithBlockedMetrics(t, { usage: `echo '{"plan":"hobby","allowances":[]}'` });
+  assert.equal(out.billing, null);
+  assert.doesNotMatch(calls, /^billing /m);
+});
 
 test('collect-signals: a contract error envelope is not contract data and does not hide scoped usage', async (t) => {
   const { out, calls, stderr } = await collectWithBlockedMetrics(t, {
@@ -509,7 +601,7 @@ for (const [probe, responses, blocker] of [
     assert.equal(out.usageError, 'NOT_COLLECTED_OBSERVABILITY_BLOCKED');
     assert.equal(out.usage, null);
     assert.equal(out.contract, null);
-    assert.doesNotMatch(calls, /^(usage |contract |api \/v2\/)/m);
+    assert.doesNotMatch(calls, /^(usage |billing |contract |api \/v2\/)/m);
   });
 }
 
