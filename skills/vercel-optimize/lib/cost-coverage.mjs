@@ -201,7 +201,7 @@ export function renderCostCoverageMarkdown(coverage) {
     lines.push(`| ${escapeCell(g.name)} | ${cost(g.billed)} | ${(g.share * 100).toFixed(1)}% | ${g.family} | _not analyzed in this run_ |`);
   }
   lines.push('');
-  lines.push('_Recommendations in this report address the covered dimensions. The uncovered rows are not ignored; they need a separate investigation before we can make safe recommendations._');
+  lines.push('_Review the services above separately to find additional savings opportunities._');
   return lines;
 }
 

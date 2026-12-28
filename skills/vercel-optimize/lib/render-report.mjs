@@ -334,7 +334,7 @@ function observabilityLabel(signals, usage) {
   }
   if (signals.observabilityPlusUsable === false) {
     if (usage) {
-      return 'Per-route metrics unavailable — usage cannot identify hot routes';
+      return 'Usage available by service. Per-route metrics unavailable.';
     }
     if (signals.usageError === 'NOT_COLLECTED_OBSERVABILITY_BLOCKED') {
       return 'Per-route metrics unavailable — audit paused before metric-backed route ranking';
@@ -366,9 +366,9 @@ function renderCostHeader(signals) {
   }
   if (scope === 'team' && signals.usage) {
     return [
-      '## Cost breakdown (team-wide — no matching project usage)',
+      '## Cost breakdown (team-wide)',
       '',
-      '_These costs cover the entire team. Do not attribute them to this project or its routes._',
+      '_The CLI returned team totals without a matching breakdown for this project._',
     ];
   }
   return ['## Cost breakdown'];
@@ -381,14 +381,13 @@ function renderCostBreakdown(usage, signals) {
   if (basis) {
     const rows = services.filter((s) => basis.costOf(s) !== 0 || (basis.field === 'cost' && s.quantity > 0));
     let totalLabel = 'Total billed';
-    let totalSuffix = ' _(precise observed cost; future-savings framing is magnitude, never precise)_';
+    let totalSuffix = '';
     if (basis.field === 'cost') {
       if (usage.costAttribution === 'calibrated_estimate' || usage.costAttribution === 'uncalibrated_estimate') {
         lines.push('_These costs reflect an estimated allocation of organization usage to this team._', '');
       }
-      lines.push('_Usage cost is before credits and discounts, not an invoice amount._', '');
+      lines.push('_Usage costs are shown before credits and discounts._', '');
       totalLabel = 'Total usage cost';
-      totalSuffix = '';
     } else if (basis.field === 'effectiveCost') {
       lines.push(`_Net billed cost is ${formatCost(0, basis.costUnit)} after included credits or allotments. Showing effective usage cost so active cost drivers are still visible._`, '');
       totalLabel = 'Total effective cost';

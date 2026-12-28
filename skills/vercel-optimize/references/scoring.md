@@ -108,7 +108,9 @@ Label the breakdown “this project” or “team-wide” from `usageScope`. Nev
 |---|---|---|
 | {name} | {quantity} {unit} | {cost} |
 
-Total usage cost: {usage.totals.cost} before credits and discounts, not an invoice amount.
+Usage costs are shown before credits and discounts.
+
+Total usage cost: {usage.totals.cost}
 
 - Sort by descending `cost`. Omit zero-cost rows only when they show no usage. Keep positive quantities visible, including services marked `Included`. Preserve explicit zero totals and small signed amounts (e.g. `<$0.01` or `>-$0.01`). Missing cost is not zero.
 - Use `costUnit` for rows, totals, and coverage gaps: `$` for `USD`, `MIUs` for `managed_infrastructure_units`. If a pre-credit cost lacks `costUnit`, say “unit unknown”. Never use the consumption unit for cost.
@@ -120,7 +122,7 @@ If usage is missing, explain `usageError`. `NOT_COLLECTED_*` means the query nev
 Render Observability status from the actual collection state:
 - `Observability Plus enabled — per-route metrics included` when `observabilityPlusUsable=true`.
 - `Per-route metrics unavailable — audit paused before metric-backed route ranking` when an Observability Plus blocker stopped the run before billing/scanner collection.
-- `Per-route metrics unavailable — usage cannot identify hot routes` when usage is available without route metrics.
+- `Usage available by service. Per-route metrics unavailable.` when usage is available without route metrics.
 - `Per-route metrics unavailable — limited analysis based on scanner findings` when the user accepted a limited audit but billing usage was queried and unavailable.
 - `Not checked — audit paused at unsupported-framework preflight` when framework support stopped the run before the Observability Plus check.
 - `Not enabled — analysis based on billing + scanner findings` only for legacy/limited reports where Observability Plus is known false and billing/scanner signals exist.

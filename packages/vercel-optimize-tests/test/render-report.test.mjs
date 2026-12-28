@@ -808,7 +808,7 @@ test('renderReport: shows effective cost when included credits zero out billed c
 
 test('renderReport: cost-header labels team-wide vs project scope', () => {
   const team = renderReport({ recommendations: [], gated: [], signals: { ...baseSignals, usageScope: 'team' }, opts: { projectName: 'x' } });
-  assert.ok(team.includes('## Cost breakdown (team-wide — no matching project usage)'));
+  assert.ok(team.includes('## Cost breakdown (team-wide)'));
   const proj = renderReport({ recommendations: [], gated: [], signals: { ...baseSignals, usageScope: 'project' }, opts: { projectName: 'x' } });
   assert.ok(proj.includes('## Cost breakdown (this project)'));
 });
@@ -1463,7 +1463,7 @@ test('renderReport: pre-credit project costs use costUnit, not the usage quantit
   const md = renderReport({ signals: { usage, usageScope: 'project', observabilityPlusUsable: false } });
   assert.match(md, /Function Duration \| 42 GB-hr \| 3\.00 MIUs/);
   assert.match(md, /Total usage cost: 4\.00 MIUs/);
-  assert.match(md, /before credits and discounts, not an invoice/i);
+  assert.match(md, /before credits and discounts/i);
   assert.match(md, /Sandbox Storage \| 1\.00 MIUs \| 25\.0%/);
   assert.doesNotMatch(md, /\$|billed|metric coverage|this bill/i);
   const usd = renderReport({ signals: { usage: { ...usage, costUnit: 'USD' } } });
@@ -1479,7 +1479,7 @@ test('renderReport: zero and sub-cent pre-credit costs do not imply a net bill',
   };
   const md = renderReport({ signals: { usage, usageScope: 'team' } });
   assert.match(md, /Total usage cost: <\$0\.01/);
-  assert.match(md, /team-wide — no matching project usage/);
+  assert.match(md, /team totals without a matching breakdown for this project/);
   assert.doesNotMatch(md, /Sandbox Storage|billed|\$0\.00/i);
 });
 
