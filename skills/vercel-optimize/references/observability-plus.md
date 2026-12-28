@@ -1,6 +1,6 @@
 # Observability Plus Stop-And-Ask
 
-Use this file only when `signals.observabilityPlusBlocker` is set. Do not silently continue into scanner-only mode unless the user chooses that path.
+When `vercel-signals.json` has an `observabilityPlusBlocker`, resolve linking and access errors first. For usage-only requests, report the breakdown or explain why it's unavailable, then stop. For audits, share available usage before asking how to proceed.
 
 ## Why This Check Exists
 
@@ -21,7 +21,7 @@ Scanner-only mode can still catch traffic-independent code issues, but it cannot
 
 ## User Template
 
-Render this template first, then wait for the user's choice. Replace only `<detail>`. Do not add a preface; the heading is the opening line.
+Use this prompt only for `payment_required` or `no_oplus_probe` during an audit. Replace `<detail>` with the matching text below and wait for the user's choice. Do not add a preface; the heading is the opening line of the prompt.
 
 ```md
 **Per-route metrics are unavailable.**
@@ -76,11 +76,6 @@ If the user chooses **Run scanner-only**, continue with the scanner-only steps b
 |---|---|
 | `payment_required` | `Detected: route-level metrics were recognized for this team, but these metric queries are not usable.` |
 | `no_oplus_probe` | `Detected: this team does not expose the route-level metrics this audit needs.` |
-| `not_linked` | `Detected: this app directory is not linked to a Vercel project.` |
-| `forbidden` | `Detected: the Vercel CLI is authenticated to a team that cannot read this project.` |
-| `project_not_found` | `Detected: the project ID is not visible to the authenticated team.` |
-| `project_disabled` | `Detected: route-level metrics are enabled for the team but disabled for this project.` |
-| `all_failed_other` | `Detected: every per-route metric query failed. Error code: <code>.` |
 
 For `not_linked`, do not use the Observability Plus template. Link the app directory first:
 
@@ -90,17 +85,20 @@ vercel link --yes --project <project-name-or-id> --cwd <app-dir>
 
 Add `--team <team-id-or-slug>` when the team is known. If the user supplied both app path and project name, run the link command instead of asking them what to do.
 
-For `forbidden` and `project_not_found`, ask the user to confirm the exact Vercel project and team/personal scope before presenting the Observability Plus choice.
+For `forbidden` or `project_not_found`, stop. Confirm the project and account, fix access, and rerun collection. Do not offer scanner-only mode or suggest enabling Observability Plus.
 
-For `project_disabled`, do not present it as a team subscription problem. Ask the user to enable Observability Plus for this project, then re-run.
+For other audit blockers, offer scanner-only mode or the appropriate next step:
 
-For `no_traffic`, do not use this template. Tell the user the project has no meaningful traffic in the 14-day window, then ask whether to run scanner-only mode now or come back after traffic accumulates.
+- `project_disabled`: enable Observability Plus for this project and rerun.
+- `daily_quota_exceeded`: retry after the quota resets at midnight UTC.
+- `no_traffic`: retry when route data is available. The last 14 days returned no measurements.
+- `all_failed_other`: show the error code and resolve the query failure.
 
 ## Scanner-Only Mode
 
 If the user picks scanner-only mode:
 
-1. Re-run `node scripts/collect-signals.mjs [projectId] --continue-without-observability > "$RUN_DIR/vercel-signals.json" 2> "$RUN_DIR/collect.stderr"` if the current `signals.json` stopped at the fast blocker (`usageError=NOT_COLLECTED_OBSERVABILITY_BLOCKED` or `project=null`).
+1. Reuse `vercel-signals.json`. If you need fresh data, run `node scripts/collect-signals.mjs [projectId] --continue-without-observability > "$RUN_DIR/vercel-signals.json" 2> "$RUN_DIR/collect.stderr"` and recheck blockers. The flag never bypasses linking or access checks.
 2. Run code scanners.
 3. Launch only traffic-independent findings.
 4. Render a clear data gap: per-route metric gates were skipped because Observability Plus data was unavailable.

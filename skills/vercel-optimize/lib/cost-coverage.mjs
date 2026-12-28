@@ -65,7 +65,64 @@ export function classifyService(serviceName, activeDims) {
   return { covered: false, family: 'unknown', actionable: true };
 }
 
+export function isPreCreditUsage(usage) {
+  if (Number.isFinite(usage?.totals?.billedCost)) return false;
+  if (Number.isFinite(usage?.totals?.cost)) return true;
+  return Array.isArray(usage?.services) && usage.services.some((s) => Number.isFinite(s?.cost) && !Number.isFinite(s.billedCost));
+}
+
+export function usageCostTotal(usage) {
+  const field = isPreCreditUsage(usage) ? 'cost' : 'billedCost';
+  if (Number.isFinite(usage?.totals?.[field])) return usage.totals[field];
+  if (Number.isFinite(usage?.totalCost)) return usage.totalCost;
+  if (!Array.isArray(usage?.services) || !usage.services.length) return null;
+  let total = 0;
+  for (const service of usage.services) {
+    if (!Number.isFinite(service?.[field])) return null;
+    total += service[field];
+  }
+  return total;
+}
+
+export function usageCostUnit(usage) {
+  return usage?.costUnit ?? (isPreCreditUsage(usage) ? null : 'USD');
+}
+
+const HALF_CENT = 0.005;
+
+export function formatCost(value, unit = 'USD') {
+  if (!Number.isFinite(value)) return '(n/a)';
+  const tiny = value !== 0 && Math.abs(value) < HALF_CENT;
+  const bound = tiny ? (value > 0 ? '<' : '>') : '';
+  const sign = value < 0 ? '-' : '';
+  const amount = tiny ? '0.01' : Math.abs(value).toFixed(2);
+  if (unit === 'USD') return `${bound}${sign}$${amount}`;
+  const label = unit === 'managed_infrastructure_units' ? 'MIUs' : unit || '(unit unknown)';
+  return `${bound}${sign}${amount} ${label}`;
+}
+
+export function reportCostBasis(usage) {
+  const costUnit = usageCostUnit(usage);
+  if (isPreCreditUsage(usage)) {
+    return { field: 'cost', costUnit, costLabel: 'Pre-credit cost', costOf: (s) => s.cost, total: usage.totals?.cost };
+  }
+  const services = Array.isArray(usage?.services) ? usage.services : [];
+  const total = usage?.totals?.billedCost;
+  if (!Number.isFinite(total) && !services.some((s) => Number.isFinite(s?.billedCost))) return null;
+
+  const effectiveCost = (s) => s.effectiveCost ?? (costUnit === 'USD' && s.pricingUnit === 'USD' ? s.pricingQuantity : null);
+  const roundsToZero = (cost) => Number.isFinite(cost) && cost >= 0 && cost < HALF_CENT;
+  if (roundsToZero(usageCostTotal(usage)) &&
+      services.every((s) => roundsToZero(s.billedCost)) &&
+      services.some((s) => effectiveCost(s) > 0)) {
+    return { field: 'effectiveCost', costUnit, costLabel: 'Effective cost', costOf: effectiveCost, total: usage.totals?.effectiveCost };
+  }
+  return { field: 'billedCost', costUnit, costLabel: 'Billed cost', costOf: (s) => s.billedCost, total };
+}
+
 export function computeCostCoverage(usage, gates) {
+  const basis = reportCostBasis(usage);
+  if (!basis) return null;
   const services = Array.isArray(usage?.services) ? usage.services : [];
   const activeDims = new Set(
     (gates ?? [])
@@ -78,8 +135,9 @@ export function computeCostCoverage(usage, gates) {
   const byFamily = new Map();
 
   for (const s of services) {
-    const billed = Number(s.billedCost ?? 0);
-    if (!Number.isFinite(billed) || billed <= 0) continue;
+    const billed = basis.costOf(s);
+    if (!Number.isFinite(billed) || billed < 0) return null;
+    if (billed === 0) continue;
     total += billed;
     const c = classifyService(s.name, activeDims);
     if (c.covered) {
@@ -94,6 +152,10 @@ export function computeCostCoverage(usage, gates) {
     prev.actionable = prev.actionable && (c.actionable !== false);
     byFamily.set(key, prev);
   }
+
+  // The CLI may sum the same rows in a different order.
+  const roundingError = Number.EPSILON * services.length * total;
+  if (Number.isFinite(basis.total) && Math.abs(total - basis.total) > roundingError) return null;
 
   const uncoveredByFamily = [...byFamily.values()]
     .sort((a, b) => b.billed - a.billed)
@@ -112,7 +174,10 @@ export function computeCostCoverage(usage, gates) {
     ...s,
     share: total > 0 ? s.billed / total : 0,
   }));
-  return { totalBilled: total, coveredBilled: covered, uncoveredBilled: uncovered, uncoveredByFamily, topGaps };
+  return {
+    preCredit: basis.field === 'cost', costUnit: basis.costUnit, costLabel: basis.costLabel,
+    totalBilled: total, coveredBilled: covered, uncoveredBilled: uncovered, uncoveredByFamily, topGaps,
+  };
 }
 
 export function renderCostCoverageMarkdown(coverage) {
@@ -126,15 +191,17 @@ export function renderCostCoverageMarkdown(coverage) {
   lines.push('');
   const coveredPct = totalBilled > 0 ? (coveredBilled / totalBilled) * 100 : 0;
   const uncoveredPct = totalBilled > 0 ? (uncoveredBilled / totalBilled) * 100 : 0;
-  lines.push(`This audit has metric coverage for **$${coveredBilled.toFixed(0)} (${coveredPct.toFixed(0)}%)** of this bill via function-duration, edge-requests, ISR, middleware, and image-optimization dimensions. **$${uncoveredBilled.toFixed(0)} (${uncoveredPct.toFixed(0)}%)** sits in billed areas this run cannot analyze safely, including the top actionable items below:`);
+  const cost = (value) => formatCost(value, coverage.costUnit);
+  const label = coverage.costLabel;
+  lines.push(`This skill has checks for **${cost(coveredBilled)} (${coveredPct.toFixed(0)}%)** of the reported cost. **${cost(uncoveredBilled)} (${uncoveredPct.toFixed(0)}%)** falls outside those checks. The largest actionable gaps are:`);
   lines.push('');
-  lines.push('| Service | Billed | Share | Family | Coverage |');
+  lines.push(`| Service | ${label} | Share | Family | Coverage |`);
   lines.push('|---|---|---|---|---|');
   for (const g of actionableGaps) {
-    lines.push(`| ${escapeCell(g.name)} | $${g.billed.toFixed(2)} | ${(g.share * 100).toFixed(1)}% | ${g.family} | _not analyzed in this run_ |`);
+    lines.push(`| ${escapeCell(g.name)} | ${cost(g.billed)} | ${(g.share * 100).toFixed(1)}% | ${g.family} | _not analyzed in this run_ |`);
   }
   lines.push('');
-  lines.push('_Recommendations in this report address the covered dimensions. The uncovered rows are not ignored; they need a separate investigation before we can make safe recommendations._');
+  lines.push('_Review the services above separately to find additional savings opportunities._');
   return lines;
 }
 

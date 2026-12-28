@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { computeImpactLabel } from './impact-label.mjs';
 import { deriveProjectFacts } from './project-facts.mjs';
 import { canonicalizeRoute } from './route-normalize.mjs';
-import { computeCostCoverage, renderCostCoverageMarkdown } from './cost-coverage.mjs';
+import { computeCostCoverage, formatCost, renderCostCoverageMarkdown, reportCostBasis } from './cost-coverage.mjs';
 import { gates as registeredGates } from './gates/index.mjs';
 import { formatCandidateLabel, formatKind, formatPublicText, formatRoute, formatSignal } from './display-labels.mjs';
 import { splitCustomerSafeObservations } from './observation-safety.mjs';
@@ -20,7 +20,8 @@ export function renderReport({ recommendations = [], gated = [], abstentions = [
 
   const projectName = opts.projectName ?? signals.project?.name ?? '<project>';
   const stack = signals.stack ?? signals.codebase?.stack ?? {};
-  const usage = signals.usage ?? null;
+  const costs = signals.billing ?? signals;
+  const usage = costs.usage ?? null;
   const plan = signals.plan ?? { plan: 'unknown', reason: '(not detected)' };
 
   // Sub-agents don't always propagate o11ySignal/aliasRoutes — look them up by candidateRef and canonicalize the displayed ref.
@@ -43,9 +44,15 @@ export function renderReport({ recommendations = [], gated = [], abstentions = [
   }
   lines.push('');
 
-  lines.push(...renderCostHeader(signals));
+  lines.push(...renderCostHeader(costs));
   lines.push('');
-  lines.push(...renderCostBreakdown(usage, signals));
+  lines.push(...renderCostBreakdown(usage, costs));
+  const previous = signals.billing?.previous;
+  if (previous) {
+    const delta = usage.totals.cost - previous.total;
+    const cost = (amount) => formatCost(amount, usage.costUnit);
+    lines.push('', `Previous cycle (${previous.period.from} → ${previous.period.to}): ${cost(previous.total)}. Change: ${delta > 0 ? '+' : ''}${cost(delta)}.`);
+  }
   if (usage) {
     const coverage = computeCostCoverage(usage, registeredGates);
     lines.push(...renderCostCoverageMarkdown(coverage));
@@ -320,12 +327,15 @@ function renderMetadataLine(stack, plan, usage, signals = {}) {
   const period = usage?.period
     ? `${usage.period.from ?? '?'} → ${usage.period.to ?? '?'}`
     : '(unavailable)';
+  const billing = signals.billing?.kind === 'closed' ? `Last closed cycle: ${period}`
+    : signals.billing?.kind === 'partial' ? `Cycle to date since ${usage.period.from}`
+    : `Usage: ${period}`;
   const oplusLabel = observabilityLabel(signals, usage);
   // Plan-inference reason is debug detail — only surface when plan is uncertain.
   const planLabel = plan.plan === 'uncertain'
     ? `${plan.plan} (${plan.reason ?? 'no signal'})`
     : (plan.plan ?? 'unknown');
-  return `**Stack**: ${stackParts}  ·  **Plan**: ${planLabel}  ·  **Period**: ${period}  ·  **Observability**: ${oplusLabel}`;
+  return `**Stack**: ${stackParts}  ·  **Plan**: ${planLabel}  ·  ${billing}  ·  **Performance window**: ${signals.timeWindow ?? '14d'}  ·  **Observability**: ${oplusLabel}`;
 }
 
 function observabilityLabel(signals, usage) {
@@ -334,7 +344,7 @@ function observabilityLabel(signals, usage) {
   }
   if (signals.observabilityPlusUsable === false) {
     if (usage) {
-      return 'Per-route metrics unavailable — analysis based on billing + scanner findings';
+      return 'Usage available by service. Per-route metrics unavailable.';
     }
     if (signals.usageError === 'NOT_COLLECTED_OBSERVABILITY_BLOCKED') {
       return 'Per-route metrics unavailable — audit paused before metric-backed route ranking';
@@ -366,9 +376,9 @@ function renderCostHeader(signals) {
   }
   if (scope === 'team' && signals.usage) {
     return [
-      '## Cost breakdown (team-wide — `vercel usage` has no per-project filter)',
+      '## Cost breakdown (team-wide)',
       '',
-      '_The Vercel CLI\'s `vercel usage` reports team-wide billing without a project filter (verified May 2026). This breakdown is the whole team\'s bill for the window. Per-route metrics in the rest of this report are project-scoped via `vercel metrics`._',
+      '_The CLI returned team totals without a matching breakdown for this project._',
     ];
   }
   return ['## Cost breakdown'];
@@ -376,45 +386,29 @@ function renderCostHeader(signals) {
 
 function renderCostBreakdown(usage, signals) {
   const lines = [];
-  const services = Array.isArray(usage?.services) ? usage.services : null;
-  if (services && services.length > 0) {
-    const chargedRows = services.filter((s) => {
-      const cost = serviceCost(s);
-      return cost === null || costRoundsToCents(cost) > 0;
-    });
-    if (chargedRows.length > 0) {
-      return renderServiceCostRows(chargedRows, {
-        costLabel: 'Billed cost',
-        costOf: serviceCost,
-        omittedZeroRows: services.length - chargedRows.length,
-        total: usage.totals?.billedCost,
-        totalLabel: 'Total billed',
-        totalSuffix: ' _(precise observed cost; future-savings framing is magnitude, never precise)_',
-      });
-    }
-
-    const effectiveRows = services.filter((s) => costRoundsToCents(serviceEffectiveCost(s)) > 0);
-    if (effectiveRows.length > 0) {
-      lines.push('_Net billed cost is $0.00 after included credits or allotments. Showing effective usage cost so active cost drivers are still visible._');
-      lines.push('');
-      return [
-        ...lines,
-        ...renderServiceCostRows(effectiveRows, {
-          costLabel: 'Effective cost',
-          costOf: serviceEffectiveCost,
-          omittedZeroRows: services.length - effectiveRows.length,
-          total: usage.totals?.effectiveCost,
-          totalLabel: 'Total effective cost',
-          totalSuffix: ' _(usage cost before included-credit or allotment offsets)_',
-        }),
-      ];
-    }
-
-    if (chargedRows.length === 0) {
+  const services = Array.isArray(usage?.services) ? usage.services : [];
+  const basis = reportCostBasis(usage);
+  if (basis) {
+    const rows = services.filter((s) => basis.costOf(s) !== 0 || (basis.field === 'cost' && s.quantity > 0));
+    let totalLabel = 'Total billed';
+    let totalSuffix = '';
+    if (basis.field === 'cost') {
+      if (usage.costAttribution === 'calibrated_estimate' || usage.costAttribution === 'uncalibrated_estimate') {
+        lines.push('_These costs reflect an estimated allocation of organization usage to this team._', '');
+      }
+      lines.push('_Usage costs are shown before credits and discounts._', '');
+      totalLabel = 'Total usage cost';
+    } else if (basis.field === 'effectiveCost') {
+      lines.push(`_Net billed cost is ${formatCost(0, basis.costUnit)} after included credits or allotments. Showing effective usage cost so active cost drivers are still visible._`, '');
+      totalLabel = 'Total effective cost';
+      totalSuffix = ' _(usage cost before included-credit or allotment offsets)_';
+    } else if (!rows.length && services.length && !basis.total) {
       const scope = signals.usageScope === 'team' ? 'team-wide ' : '';
-      lines.push(`_\`vercel usage\` returned a ${scope}billing payload, but every reported service cost was $0.00 for this window._`);
-      return lines;
+      return [`_\`vercel usage\` returned a ${scope}billing payload, but every reported service cost was ${formatCost(0, basis.costUnit)} for this window._`];
     }
+    return [...lines, ...renderServiceCostRows(rows, {
+      ...basis, totalLabel, totalSuffix, omittedZeroRows: services.length - rows.length,
+    })];
   }
 
   // Fallback to o11y-derived ranking when usage payload missing.
@@ -437,56 +431,31 @@ function renderCostBreakdown(usage, signals) {
   return lines;
 }
 
-function renderServiceCostRows(services, { costLabel, costOf, omittedZeroRows = 0, total = null, totalLabel, totalSuffix = '' }) {
+function renderServiceCostRows(services, { costLabel, costOf, costUnit, omittedZeroRows = 0, total = null, totalLabel, totalSuffix = '' }) {
   const lines = [];
   const rows = services.slice().sort((a, b) => (costOf(b) ?? 0) - (costOf(a) ?? 0));
   // Drop Usage column when every cell is "(unspecified)" — happens when CLI emits pricingUnit=USD.
   const usageCells = rows.map((s) => formatUsage(s));
   const hasRealUsage = usageCells.some((c) => c !== '(unspecified)');
-  if (hasRealUsage) {
-    lines.push(`| Service | Usage | ${costLabel} |`);
-    lines.push('|---|---|---|');
-    for (let i = 0; i < rows.length; i++) {
-      const s = rows[i];
-      const costValue = costOf(s);
-      const cost = typeof costValue === 'number' ? `$${costValue.toFixed(2)}` : '(n/a)';
-      lines.push(`| ${escape(s.name ?? '(unnamed)')} | ${escape(usageCells[i])} | ${cost} |`);
-    }
-  } else {
-    lines.push(`| Service | ${costLabel} |`);
-    lines.push('|---|---|');
-    for (const s of rows) {
-      const costValue = costOf(s);
-      const cost = typeof costValue === 'number' ? `$${costValue.toFixed(2)}` : '(n/a)';
-      lines.push(`| ${escape(s.name ?? '(unnamed)')} | ${cost} |`);
+  if (rows.length) {
+    lines.push(hasRealUsage ? `| Service | Usage | ${costLabel} |` : `| Service | ${costLabel} |`);
+    lines.push(hasRealUsage ? '|---|---|---|' : '|---|---|');
+    for (const [i, s] of rows.entries()) {
+      const usage = hasRealUsage ? `${escape(usageCells[i])} | ` : '';
+      const amount = costOf(s);
+      const cost = s.included && amount === 0 ? 'Included' : formatCost(amount, costUnit);
+      lines.push(`| ${escape(s.name ?? '(unnamed)')} | ${usage}${cost} |`);
     }
   }
   if (omittedZeroRows > 0) {
-    lines.push('');
+    if (lines.length) lines.push('');
     lines.push(`_${omittedZeroRows} zero-cost service ${omittedZeroRows === 1 ? 'row was' : 'rows were'} omitted._`);
   }
-  if (typeof total === 'number') {
-    lines.push('');
-    lines.push(`**${totalLabel}: $${total.toFixed(2)}**${totalSuffix}`);
+  if (Number.isFinite(total)) {
+    if (lines.length) lines.push('');
+    lines.push(`**${totalLabel}: ${formatCost(total, costUnit)}**${totalSuffix}`);
   }
   return lines;
-}
-
-function serviceCost(service) {
-  if (typeof service?.billedCost === 'number') return service.billedCost;
-  if (typeof service?.cost === 'number') return service.cost;
-  return null;
-}
-
-function serviceEffectiveCost(service) {
-  if (typeof service?.effectiveCost === 'number') return service.effectiveCost;
-  if (typeof service?.pricingQuantity === 'number' && service?.pricingUnit === 'USD') return service.pricingQuantity;
-  return 0;
-}
-
-function costRoundsToCents(cost) {
-  if (typeof cost !== 'number' || !Number.isFinite(cost)) return 0;
-  return Math.round(cost * 100) / 100;
 }
 
 function renderRecTable(recs, signals = {}) {
@@ -889,8 +858,9 @@ function signalFromRec(rec) {
 }
 
 function formatUsage(s) {
-  if (typeof s.usage === 'string') return s.usage;
-  if (typeof s.usage === 'number') return formatNum(s.usage) + (s.unit ? ` ${s.unit}` : '');
+  const quantity = s.quantity ?? s.usage;
+  if (typeof quantity === 'string') return quantity;
+  if (typeof quantity === 'number') return formatNum(quantity) + (s.unit ? ` ${s.unit}` : '');
   return '(unspecified)';
 }
 
