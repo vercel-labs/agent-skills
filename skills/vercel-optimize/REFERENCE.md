@@ -2,7 +2,7 @@
 
 Cross-agent entry point for the Vercel Optimize skill. The full procedure is in [SKILL.md](./SKILL.md).
 
-Use this skill when the user asks to break down Vercel usage, reduce a Vercel bill, investigate slow or expensive routes, find caching opportunities, reduce function invocations, or audit a project's cost and performance.
+Use this skill when the user asks to optimize a Vercel project, break down usage, reduce a Vercel bill, investigate slow or expensive routes, find caching opportunities, reduce function invocations, or produce a Vercel cost/performance report.
 
 Do not use it for projects that are not deployed on Vercel, greenfield projects with no traffic, or general code review.
 

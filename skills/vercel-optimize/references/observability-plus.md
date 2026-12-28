@@ -77,7 +77,7 @@ If the user chooses **Run scanner-only**, continue with the scanner-only steps b
 | `payment_required` | `Detected: route-level metrics were recognized for this team, but these metric queries are not usable.` |
 | `no_oplus_probe` | `Detected: this team does not expose the route-level metrics this audit needs.` |
 
-For `not_linked`, link the app directory and rerun collection:
+For `not_linked`, do not use the Observability Plus template. Link the app directory first:
 
 ```bash
 vercel link --yes --project <project-name-or-id> --cwd <app-dir>
@@ -96,6 +96,11 @@ For other audit blockers, offer scanner-only mode or the appropriate next step:
 
 ## Scanner-Only Mode
 
-After the user agrees, reuse `vercel-signals.json`. If you need fresh data, run `node scripts/collect-signals.mjs [projectId] --continue-without-observability > "$RUN_DIR/vercel-signals.json" 2> "$RUN_DIR/collect.stderr"` and recheck blockers. The flag never bypasses linking or access checks.
+If the user picks scanner-only mode:
 
-Run the scanners, investigate only traffic-independent findings, and state that the audit could not rank routes.
+1. Reuse `vercel-signals.json`. If you need fresh data, run `node scripts/collect-signals.mjs [projectId] --continue-without-observability > "$RUN_DIR/vercel-signals.json" 2> "$RUN_DIR/collect.stderr"` and recheck blockers. The flag never bypasses linking or access checks.
+2. Run code scanners.
+3. Launch only traffic-independent findings.
+4. Render a clear data gap: per-route metric gates were skipped because Observability Plus data was unavailable.
+
+Do not imply the scanner-only report is a complete optimization audit.

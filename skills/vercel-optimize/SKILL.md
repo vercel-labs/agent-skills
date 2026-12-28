@@ -1,6 +1,6 @@
 ---
 name: vercel-optimize
-description: "Use to break down Vercel usage or optimize cost and performance on deployed projects, especially Next.js, SvelteKit, Nuxt, and limited Astro apps. Trigger for cost breakdowns, Vercel bill reduction, slow or expensive routes, caching opportunities, Function Invocations, Build Minutes, Fast Data Transfer, Core Web Vitals, Bot Management, or fluid compute."
+description: "Use for Vercel cost and performance optimization on deployed projects, especially Next.js, SvelteKit, Nuxt, and limited Astro apps. For optimization audits, collect Vercel metrics, usage, project config, and code scan results first; investigate only metric-backed candidates; produce ranked recommendations grounded in verified files and version-aware Vercel/framework docs. Trigger for Vercel bill reduction, slow or expensive routes, caching opportunities, Function Invocations, Build Minutes, Fast Data Transfer, Core Web Vitals, Bot Management, Fluid compute, or cost breakdown requests."
 metadata:
   version: "1.2.0"
 ---
@@ -71,9 +71,9 @@ node -e 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))' "$RUN_
 
 Collection details, schemas, metric IDs, and degradation behavior live in [references/data-collection.md](references/data-collection.md). The metric registry is [lib/queries.mjs](lib/queries.mjs); keep performance queries on the shared 14-day window.
 
-`collect-signals.mjs` verifies that the account can read the linked project before checking Observability Plus. Always run `vercel usage`, `vercel metrics`, and `vercel billing` with the same `--scope` from `commandScope.cliScope`. Otherwise, personal usage can appear alongside team project metrics.
+`collect-signals.mjs` resolves the linked project owner to `commandScope.cliScope` and verifies that the resolved account can read the resolved project before it checks Observability Plus. Downstream scripts reuse that scope for every Vercel CLI command that accepts `--scope`. Do not run `vercel usage`, `vercel metrics`, or `vercel billing` manually without the same scope; unscoped usage can report the user's personal organization while route metrics come from the team project.
 
-If scope is unclear, stop. Never guess from `vercel whoami`. Confirm the project and owner through the link, an exact match in `.vercel/repo.json`, or both `VERCEL_PROJECT_ID` and `VERCEL_ORG_ID` before rerunning collection.
+If project or scope resolution is ambiguous, stop and ask the user which Vercel project and team/personal scope they want audited. Do not infer the intended scope from the current `vercel whoami` team, and do not proceed with metrics, usage, or contract collection until the link, an exact project match in `.vercel/repo.json`, or `VERCEL_PROJECT_ID` + `VERCEL_ORG_ID` identifies the intended account.
 
 Use this prompt for `PROJECT_SCOPE_UNRESOLVED`, `SCOPE_UNRESOLVED`, or `PROJECT_SCOPE_MISMATCH`:
 
@@ -83,13 +83,13 @@ I can't safely identify the Vercel project and account for this audit yet.
 Please confirm the Vercel project name or ID and the team slug/name, or tell me it's under your personal account. Once confirmed, I'll relink or rerun collection against that exact scope before checking metrics.
 ```
 
-### 1.1 Check access before reporting usage or scanning
+### 1.1 Stop on blockers
 
 ```bash
 jq '{frameworkSupportBlocker, observabilityPlusUsable, observabilityPlusBlocker, observabilityPlusBlockerDetail, usageScope, usageError, billingPeriod: .billing.kind}' "$RUN_DIR/vercel-signals.json"
 ```
 
-- `NOT_COLLECTED_UNSUPPORTED_FRAMEWORK`: use the unsupported-framework prompt above.
+- `usageError === "NOT_COLLECTED_UNSUPPORTED_FRAMEWORK"`: use the unsupported-framework prompt above.
 - `not_linked`: run `vercel link --yes --project <project-name-or-id> --cwd <app-dir>` (add `--team <team-id-or-slug>` when known), then rerun Step 1.
 - `forbidden` or `project_not_found`: stop, confirm the project and account, and fix access before rerunning. Do not suggest enabling Observability Plus.
 
@@ -111,11 +111,11 @@ If `billing` is missing, label `usage` with its actual dates. Never present the 
 Follow `observabilityPlusBlocker`:
 
 - `null`: continue.
-- `payment_required` or `no_oplus_probe`: use the exact prompt in [references/observability-plus.md](references/observability-plus.md).
-- `project_disabled`: offer to rerun after the user enables Observability Plus for this project or continue scanner-only.
-- `daily_quota_exceeded`: offer to retry after midnight UTC or continue scanner-only.
+- `payment_required` or `no_oplus_probe`: render [references/observability-plus.md](references/observability-plus.md) verbatim and ask.
+- `project_disabled`: tell the user to enable Observability Plus for the project or accept a limited audit.
+- `daily_quota_exceeded`: stop and tell the user the Observability query quota is exhausted; retry after the next UTC midnight reset, or ask whether to continue with a limited code-only audit.
 - `no_traffic`: explain that no route data came back for the last 14 days and ask whether to continue scanner-only.
-- `all_failed_other`: show the error code and ask whether to continue scanner-only.
+- `all_failed_other`: show the raw error code and ask whether to continue in limited code-only mode.
 
 Wait for consent before a scanner-only audit. Reuse the collected signals. If a fresh collection is needed after consent, rerun Step 1 with:
 

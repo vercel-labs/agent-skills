@@ -14,9 +14,9 @@ See `packages/vercel-optimize-tests/test/` for sanitized CLI fixtures and synthe
 
 ## The `signals.json` shape
 
-`node scripts/collect-signals.mjs` writes Vercel data to stdout. Check blockers in `vercel-signals.json` and answer usage-only requests from that file. No scan or merge is needed.
+`node scripts/collect-signals.mjs` emits the Vercel-side signal document. Check blockers in `vercel-signals.json` and answer usage-only requests from that file. No scan or merge is needed.
 
-For audits, run `node scripts/scan-codebase.mjs <repo-root>` only after resolving blockers or getting consent for a limited audit. `node scripts/merge-signals.mjs vercel-signals.json codebase.json --out signals.json` combines the results for the gate, deep-dive, verifier, and renderer. It annotates findings with route metrics, `COLD-PATH`, or `NO-ROUTE-MAPPING`. Only traffic-independent findings can proceed without route evidence.
+For audits, resolve blockers or get consent for a limited audit before scanning. `node scripts/scan-codebase.mjs <repo-root>` emits the local codebase scan. `node scripts/merge-signals.mjs vercel-signals.json codebase.json --out signals.json` combines them into the artifact consumed by the gate, deep-dive, verifier, and renderer. The merge step also annotates scanner findings with route-level observability, `COLD-PATH`, or `NO-ROUTE-MAPPING`; scanner gates reject non-traffic-independent findings that do not carry one of those deterministic annotations.
 
 The merged `signals.json` has this top-level shape:
 

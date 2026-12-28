@@ -27,7 +27,9 @@ Manual install: copy `skills/vercel-optimize` into `.agents/skills/vercel-optimi
 
 With invoice access and a CLI that supports `vercel billing`, the report compares the last two complete billing cycles when available. Otherwise it labels the available usage window. Performance metrics cover the last 14 days.
 
-Usage breakdowns don't require Observability Plus. The skill shows project usage when available and labels team-wide totals. If you request an audit without route metrics, it asks before scanning code. The scanner can find issues that don't depend on traffic, but it can't rank routes or prove savings.
+Usage breakdowns don't require Observability Plus. The skill shows project usage when available and labels team-wide totals.
+
+If route-level metrics are unavailable, the skill pauses before scanner-only mode. Scanner-only can catch traffic-independent code issues, but it cannot rank hot routes or prove cost impact.
 
 ## Use
 
