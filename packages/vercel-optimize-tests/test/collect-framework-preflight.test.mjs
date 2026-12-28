@@ -595,17 +595,17 @@ if (args[0] === 'usage') {
   requireScope('second-team');
   json({
     context: 'second-team',
+    costUnit: 'managed_infrastructure_units',
     groupBy: {
       dimension: 'project',
       data: [{
-        projectId: 'prj_second',
         name: 'second-site',
-        services: [{ name: 'Function Invocations', billedCost: 2 }],
-        totals: { billedCost: 2 },
+        services: [{ name: 'Function Invocations', cost: 2 }],
+        totals: { cost: 2 },
       }],
     },
-    services: [{ name: 'Function Invocations', billedCost: 2 }],
-    totals: { billedCost: 2 },
+    services: [{ name: 'Function Invocations', cost: 12 }],
+    totals: { cost: 12 },
   });
 }
 process.stderr.write('unexpected vercel call: ' + args.join(' ') + '\\n');
@@ -613,7 +613,7 @@ process.exit(66);
 `, 'utf-8');
     await chmod(fakeVercel, 0o755);
 
-    const { stdout, stderr } = await exec('node', [COLLECT, 'prj_second', '--continue-without-observability'], {
+    const { stdout, stderr } = await exec('node', [COLLECT, 'prj_second'], {
       cwd: scratch,
       env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
       maxBuffer: 8 * 1024 * 1024,
@@ -625,7 +625,15 @@ process.exit(66);
     assert.equal(out.commandScope.cliScope, 'second-team');
     assert.equal(out.commandScope.source, 'team-api');
     assert.equal(out.project.accountId, 'team_second');
+    assert.equal(out.observabilityPlusUsable, false);
+    assert.equal(out.observabilityPlusBlocker, 'no_oplus_probe');
+    assert.deepEqual(out.metrics, {});
+    assert.equal(out.usageError, null);
+    assert.equal(out.usageTeamTotal, 12);
     assert.equal(out.usageScope, 'project');
+    assert.deepEqual(out.usage.totals, { cost: 2 });
+    assert.match(stderr, /project — 2\.00 MIUs/);
+    assert.doesNotMatch(stderr, /\$/);
     assert.equal(out.usage.project.projectId, 'prj_second');
     assert.doesNotMatch(stderr, /unexpected vercel call/);
     assert.doesNotMatch(stderr, /missing expected scope/);

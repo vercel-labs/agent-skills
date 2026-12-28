@@ -102,6 +102,10 @@ The agent renders this as the final output of Step 4. The shape is fixed; the co
 
 ## Cost breakdown
 
+For current CLI responses, show `quantity` with `unit`, sort services by `cost`, and label `totals.cost` as usage cost before credits and discounts, not an invoice. Use `costUnit` for every cost including coverage gaps (`USD` or `managed_infrastructure_units`, displayed as MIUs). Do not infer route coverage from these amounts.
+
+For legacy responses with `billedCost`:
+
 | Service | Usage | Billed Cost |
 |---|---|---|
 | (non-zero rows from usage.services, sorted by billedCost desc) |
@@ -115,7 +119,7 @@ If `vercel usage` was queried and unavailable, the cost breakdown is replaced by
 Render Observability status from the actual collection state:
 - `Observability Plus enabled — per-route metrics included` when `observabilityPlusUsable=true`.
 - `Per-route metrics unavailable — audit paused before metric-backed route ranking` when an Observability Plus blocker stopped the run before billing/scanner collection.
-- `Per-route metrics unavailable — analysis based on billing + scanner findings` when the user accepted a limited audit and billing/scanner signals were collected.
+- `Per-route metrics unavailable — usage cannot identify hot routes` when usage is available without route metrics.
 - `Per-route metrics unavailable — limited analysis based on scanner findings` when the user accepted a limited audit but billing usage was queried and unavailable.
 - `Not checked — audit paused at unsupported-framework preflight` when framework support stopped the run before the Observability Plus check.
 - `Not enabled — analysis based on billing + scanner findings` only for legacy/limited reports where Observability Plus is known false and billing/scanner signals exist.

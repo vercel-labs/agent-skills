@@ -808,7 +808,7 @@ test('renderReport: shows effective cost when included credits zero out billed c
 
 test('renderReport: cost-header labels team-wide vs project scope', () => {
   const team = renderReport({ recommendations: [], gated: [], signals: { ...baseSignals, usageScope: 'team' }, opts: { projectName: 'x' } });
-  assert.ok(team.includes('## Cost breakdown (team-wide — `vercel usage` has no per-project filter)'));
+  assert.ok(team.includes('## Cost breakdown (team-wide — no matching project usage)'));
   const proj = renderReport({ recommendations: [], gated: [], signals: { ...baseSignals, usageScope: 'project' }, opts: { projectName: 'x' } });
   assert.ok(proj.includes('## Cost breakdown (this project)'));
 });
@@ -1449,4 +1449,36 @@ test('render-report CLI: dedupes verified wrapper recs before rendering', async 
   });
   assert.match(stdout, /corroborated: 2/);
   assert.match(stdout, /Also applies to: Slow route on \/dashboard\/\[sessionId\]\/details/);
+});
+
+test('renderReport: pre-credit project costs use costUnit, not the usage quantity unit', () => {
+  const usage = {
+    costUnit: 'managed_infrastructure_units',
+    services: [
+      { name: 'Function Duration', quantity: 42, unit: 'GB-hr', cost: 3 },
+      { name: 'Sandbox Storage', cost: 1 },
+    ],
+    totals: { cost: 4 },
+  };
+  const md = renderReport({ signals: { usage, usageScope: 'project', observabilityPlusUsable: false } });
+  assert.match(md, /Function Duration \| 42 GB-hr \| 3\.00 MIUs/);
+  assert.match(md, /Total usage cost: 4\.00 MIUs/);
+  assert.match(md, /before credits and discounts, not an invoice/i);
+  assert.match(md, /Sandbox Storage \| 1\.00 MIUs \| 25\.0%/);
+  assert.doesNotMatch(md, /\$|billed|metric coverage|this bill/i);
+  const usd = renderReport({ signals: { usage: { ...usage, costUnit: 'USD' } } });
+  assert.match(usd, /Total usage cost: \$4\.00/);
+  assert.match(usd, /Sandbox Storage \| \$1\.00 \| 25\.0%/);
+});
+
+test('renderReport: zero and sub-cent pre-credit costs do not imply a net bill', () => {
+  const usage = {
+    costUnit: 'USD',
+    services: [{ name: 'Function Duration', cost: 0.001 }, { name: 'Sandbox Storage', cost: 0 }],
+    totals: { cost: 0.001 },
+  };
+  const md = renderReport({ signals: { usage, usageScope: 'team' } });
+  assert.match(md, /Total usage cost: <\$0\.01/);
+  assert.match(md, /team-wide — no matching project usage/);
+  assert.doesNotMatch(md, /Sandbox Storage|billed|\$0\.00/i);
 });

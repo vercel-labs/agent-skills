@@ -94,7 +94,9 @@ Check blockers before gating:
 jq '{frameworkSupportBlocker, observabilityPlus, observabilityPlusUsable, observabilityPlusBlocker, observabilityPlusBlockerDetail}' "$RUN_DIR/signals.json"
 ```
 
-Required actions:
+Observability Plus gates route ranking, not usage. After framework and account/project checks pass, answer usage-only questions from `usage` without asking the user to enable metrics. For a broader audit, share the available breakdown before asking about the route blocker. Label `usageScope=team` as team-wide; never attribute it to this project. `cost` is before credits and discounts, not an invoice. Use `costUnit` for cost and `quantity`/`unit` for consumption. Never infer a route's cost from service totals.
+
+Required actions for the optimization audit:
 
 - `frameworkSupportBlocker === "unsupported_framework"`: use the unsupported-framework prompt above.
 - `PROJECT_SCOPE_UNRESOLVED`, `SCOPE_UNRESOLVED`, or `PROJECT_SCOPE_MISMATCH`: stop and ask which Vercel project and team/personal scope the user wants audited. For team projects, rerun after `vercel link --yes --project <project-name-or-id> --team <team-slug>`; for personal projects, rerun after linking under the intended user account or after setting both `VERCEL_PROJECT_ID` and `VERCEL_ORG_ID`.

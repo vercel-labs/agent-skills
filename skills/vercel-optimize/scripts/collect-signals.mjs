@@ -21,6 +21,7 @@ import {
   detectStack,
   redactSensitiveText,
 } from '../lib/vercel.mjs';
+import { formatCost, isPreCreditUsage } from '../lib/cost-coverage.mjs';
 import { classifyFrameworkSupport } from '../lib/framework-support.mjs';
 import { QUERIES, TIME_WINDOW, normalizerFor } from '../lib/queries.mjs';
 
@@ -158,8 +159,7 @@ async function main() {
     log(`metric catalog: ${count} metrics available`);
   }
 
-  // Check one cheap metric before pulling slower project context. If this fails,
-  // the orchestrator can ask the user immediately instead of waiting on billing.
+  // The canary gates metric fan-out, not scoped billing usage.
   let metrics = {};
   let metricsCanaryOk = false;
   if (oplus) {
@@ -198,7 +198,7 @@ async function main() {
         ? { usable: true, blocker: null, detail: 'Observability Plus metrics access check passed.' }
         : diagnoseObservabilityPlus(metrics, oplus));
 
-  if (!oplusDiag.usable && !continueWithoutObservability) {
+  if (['forbidden', 'project_not_found', 'not_linked'].includes(oplusDiag.blocker)) {
     writeOutput({
       schemaVersion: SCHEMA_VERSION,
       collectedAt: new Date().toISOString(),
@@ -263,17 +263,20 @@ async function main() {
         usage = filterResult.filtered;
         usageScope = 'project';
         usageTotalCost = sumUsageCosts(usage);
-        log(`usage: filtered to project — ~$${usageTotalCost.toFixed(2)} (team-wide ~$${usageTeamTotal.toFixed(2)}; unattributed ~$${filterResult.unattributedTotal.toFixed(2)})`);
+        log(`usage: filtered to project — ${formatCost(usageTotalCost, usage?.costUnit)} (team-wide ${formatCost(usageTeamTotal, usage?.costUnit)}; unattributed ${formatCost(filterResult.unattributedTotal, usage?.costUnit)})`);
       } else {
         usageTotalCost = usageTeamTotal;
-        log(`usage: ~$${usageTotalCost.toFixed(2)} billed across services (team-wide — no per-project usage rows matched the linked project; report will label this team-wide)`);
+        log(`usage: ${formatCost(usageTotalCost, usage?.costUnit)} across services (team-wide — no per-project usage rows matched the linked project; report will label this team-wide)`);
       }
     }
   } else {
     log(`usage: unavailable (${usageResult?.code ?? 'unknown'}) — degrading to scanner+metrics-only mode`);
   }
 
-  const planInfo = inferPlan(contract, { accountPlan, usageTotalCost });
+  const planInfo = inferPlan(contract, {
+    accountPlan,
+    usageTotalCost: isPreCreditUsage(usage) ? null : usageTotalCost,
+  });
   log(`plan=${planInfo.plan} (${planInfo.reason})`);
 
   if (projectCfg?.error) {
@@ -353,7 +356,7 @@ function writeOutput(output, oplusDiag, frameworkSupport = output.frameworkSuppo
   }
   if (!oplusDiag.usable) {
     log(`⚠ Observability Plus is NOT usable on this project: blocker=${oplusDiag.blocker} (${oplusDiag.detail})`);
-    log('   The orchestrator should PAUSE and follow the blocker-specific remediation before proceeding.');
+    log('   Report available scoped usage. PAUSE before route ranking and follow the blocker-specific remediation.');
   }
 
   process.stdout.write(JSON.stringify(output, null, 2) + '\n');
@@ -450,8 +453,9 @@ function enrichEntry(entry, result) {
 // versions; try several roots, return null if none match.
 function sumUsageCosts(usage) {
   if (!usage) return null;
-  if (typeof usage.totalCost === 'number') return usage.totalCost;
   if (typeof usage.totals?.billedCost === 'number') return usage.totals.billedCost;
+  if (typeof usage.totals?.cost === 'number') return usage.totals.cost;
+  if (typeof usage.totalCost === 'number') return usage.totalCost;
   if (Array.isArray(usage.services)) {
     return usage.services.reduce((s, x) => s + (x.billedCost ?? x.cost ?? 0), 0);
   }

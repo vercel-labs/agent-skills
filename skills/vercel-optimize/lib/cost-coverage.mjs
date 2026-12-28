@@ -65,6 +65,21 @@ export function classifyService(serviceName, activeDims) {
   return { covered: false, family: 'unknown', actionable: true };
 }
 
+export function isPreCreditUsage(usage) {
+  if (typeof usage?.totals?.billedCost === 'number') return false;
+  if (typeof usage?.totals?.cost === 'number') return true;
+  return Array.isArray(usage?.services) && usage.services.some((s) => typeof s.cost === 'number' && s.billedCost == null);
+}
+
+export function formatCost(value, unit = 'USD') {
+  if (!Number.isFinite(value)) return '(n/a)';
+  const tiny = value !== 0 && Math.abs(value) < 0.005;
+  const bound = tiny ? (value > 0 ? '<' : '>') : '';
+  const amount = tiny ? (value > 0 ? '0.01' : '-0.01') : value.toFixed(2);
+  if (unit === 'USD') return `${bound}$${amount}`;
+  return `${bound}${amount} ${unit === 'managed_infrastructure_units' ? 'MIUs' : unit}`;
+}
+
 export function computeCostCoverage(usage, gates) {
   const services = Array.isArray(usage?.services) ? usage.services : [];
   const activeDims = new Set(
@@ -72,13 +87,14 @@ export function computeCostCoverage(usage, gates) {
       .map((g) => g?.metadata?.billingDimension)
       .filter((d) => typeof d === 'string' && d !== 'mixed')
   );
+  const preCredit = isPreCreditUsage(usage);
   let total = 0;
   let covered = 0;
   let uncovered = 0;
   const byFamily = new Map();
 
   for (const s of services) {
-    const billed = Number(s.billedCost ?? 0);
+    const billed = Number(preCredit ? s.cost : s.billedCost);
     if (!Number.isFinite(billed) || billed <= 0) continue;
     total += billed;
     const c = classifyService(s.name, activeDims);
@@ -112,7 +128,7 @@ export function computeCostCoverage(usage, gates) {
     ...s,
     share: total > 0 ? s.billed / total : 0,
   }));
-  return { totalBilled: total, coveredBilled: covered, uncoveredBilled: uncovered, uncoveredByFamily, topGaps };
+  return { preCredit, costUnit: usage?.costUnit, totalBilled: total, coveredBilled: covered, uncoveredBilled: uncovered, uncoveredByFamily, topGaps };
 }
 
 export function renderCostCoverageMarkdown(coverage) {
@@ -126,12 +142,14 @@ export function renderCostCoverageMarkdown(coverage) {
   lines.push('');
   const coveredPct = totalBilled > 0 ? (coveredBilled / totalBilled) * 100 : 0;
   const uncoveredPct = totalBilled > 0 ? (uncoveredBilled / totalBilled) * 100 : 0;
-  lines.push(`This audit has metric coverage for **$${coveredBilled.toFixed(0)} (${coveredPct.toFixed(0)}%)** of this bill via function-duration, edge-requests, ISR, middleware, and image-optimization dimensions. **$${uncoveredBilled.toFixed(0)} (${uncoveredPct.toFixed(0)}%)** sits in billed areas this run cannot analyze safely, including the top actionable items below:`);
+  const cost = (value) => formatCost(value, coverage.costUnit);
+  const label = coverage.preCredit ? 'Pre-credit cost' : 'Billed';
+  lines.push(`This skill has checks for **${cost(coveredBilled)} (${coveredPct.toFixed(0)}%)** of the reported cost. **${cost(uncoveredBilled)} (${uncoveredPct.toFixed(0)}%)** falls outside those checks. The largest actionable gaps are:`);
   lines.push('');
-  lines.push('| Service | Billed | Share | Family | Coverage |');
+  lines.push(`| Service | ${label} | Share | Family | Coverage |`);
   lines.push('|---|---|---|---|---|');
   for (const g of actionableGaps) {
-    lines.push(`| ${escapeCell(g.name)} | $${g.billed.toFixed(2)} | ${(g.share * 100).toFixed(1)}% | ${g.family} | _not analyzed in this run_ |`);
+    lines.push(`| ${escapeCell(g.name)} | ${cost(g.billed)} | ${(g.share * 100).toFixed(1)}% | ${g.family} | _not analyzed in this run_ |`);
   }
   lines.push('');
   lines.push('_Recommendations in this report address the covered dimensions. The uncovered rows are not ignored; they need a separate investigation before we can make safe recommendations._');

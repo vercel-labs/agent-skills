@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { computeImpactLabel } from './impact-label.mjs';
 import { deriveProjectFacts } from './project-facts.mjs';
 import { canonicalizeRoute } from './route-normalize.mjs';
-import { computeCostCoverage, renderCostCoverageMarkdown } from './cost-coverage.mjs';
+import { computeCostCoverage, formatCost, isPreCreditUsage, renderCostCoverageMarkdown } from './cost-coverage.mjs';
 import { gates as registeredGates } from './gates/index.mjs';
 import { formatCandidateLabel, formatKind, formatPublicText, formatRoute, formatSignal } from './display-labels.mjs';
 import { splitCustomerSafeObservations } from './observation-safety.mjs';
@@ -334,7 +334,7 @@ function observabilityLabel(signals, usage) {
   }
   if (signals.observabilityPlusUsable === false) {
     if (usage) {
-      return 'Per-route metrics unavailable — analysis based on billing + scanner findings';
+      return 'Per-route metrics unavailable — usage cannot identify hot routes';
     }
     if (signals.usageError === 'NOT_COLLECTED_OBSERVABILITY_BLOCKED') {
       return 'Per-route metrics unavailable — audit paused before metric-backed route ranking';
@@ -366,9 +366,9 @@ function renderCostHeader(signals) {
   }
   if (scope === 'team' && signals.usage) {
     return [
-      '## Cost breakdown (team-wide — `vercel usage` has no per-project filter)',
+      '## Cost breakdown (team-wide — no matching project usage)',
       '',
-      '_The Vercel CLI\'s `vercel usage` reports team-wide billing without a project filter (verified May 2026). This breakdown is the whole team\'s bill for the window. Per-route metrics in the rest of this report are project-scoped via `vercel metrics`._',
+      '_These costs cover the entire team. Do not attribute them to this project or its routes._',
     ];
   }
   return ['## Cost breakdown'];
@@ -378,6 +378,19 @@ function renderCostBreakdown(usage, signals) {
   const lines = [];
   const services = Array.isArray(usage?.services) ? usage.services : null;
   if (services && services.length > 0) {
+    if (isPreCreditUsage(usage)) {
+      const rows = services.filter((s) => s.cost !== 0);
+      const note = '_Usage cost is before credits and discounts, not an invoice amount._';
+      if (!rows.length) return [note, '', `All reported services cost ${formatCost(0, usage.costUnit)} for this window.`];
+      return [note, '', ...renderServiceCostRows(rows, {
+        costLabel: 'Pre-credit cost',
+        costOf: (s) => s.cost,
+        costUnit: usage.costUnit,
+        omittedZeroRows: services.length - rows.length,
+        total: usage.totals?.cost,
+        totalLabel: 'Total usage cost',
+      })];
+    }
     const chargedRows = services.filter((s) => {
       const cost = serviceCost(s);
       return cost === null || costRoundsToCents(cost) > 0;
@@ -437,7 +450,7 @@ function renderCostBreakdown(usage, signals) {
   return lines;
 }
 
-function renderServiceCostRows(services, { costLabel, costOf, omittedZeroRows = 0, total = null, totalLabel, totalSuffix = '' }) {
+function renderServiceCostRows(services, { costLabel, costOf, costUnit, omittedZeroRows = 0, total = null, totalLabel, totalSuffix = '' }) {
   const lines = [];
   const rows = services.slice().sort((a, b) => (costOf(b) ?? 0) - (costOf(a) ?? 0));
   // Drop Usage column when every cell is "(unspecified)" — happens when CLI emits pricingUnit=USD.
@@ -448,16 +461,14 @@ function renderServiceCostRows(services, { costLabel, costOf, omittedZeroRows = 
     lines.push('|---|---|---|');
     for (let i = 0; i < rows.length; i++) {
       const s = rows[i];
-      const costValue = costOf(s);
-      const cost = typeof costValue === 'number' ? `$${costValue.toFixed(2)}` : '(n/a)';
+      const cost = formatCost(costOf(s), costUnit);
       lines.push(`| ${escape(s.name ?? '(unnamed)')} | ${escape(usageCells[i])} | ${cost} |`);
     }
   } else {
     lines.push(`| Service | ${costLabel} |`);
     lines.push('|---|---|');
     for (const s of rows) {
-      const costValue = costOf(s);
-      const cost = typeof costValue === 'number' ? `$${costValue.toFixed(2)}` : '(n/a)';
+      const cost = formatCost(costOf(s), costUnit);
       lines.push(`| ${escape(s.name ?? '(unnamed)')} | ${cost} |`);
     }
   }
@@ -467,14 +478,13 @@ function renderServiceCostRows(services, { costLabel, costOf, omittedZeroRows = 
   }
   if (typeof total === 'number') {
     lines.push('');
-    lines.push(`**${totalLabel}: $${total.toFixed(2)}**${totalSuffix}`);
+    lines.push(`**${totalLabel}: ${formatCost(total, costUnit)}**${totalSuffix}`);
   }
   return lines;
 }
 
 function serviceCost(service) {
   if (typeof service?.billedCost === 'number') return service.billedCost;
-  if (typeof service?.cost === 'number') return service.cost;
   return null;
 }
 
@@ -889,8 +899,9 @@ function signalFromRec(rec) {
 }
 
 function formatUsage(s) {
-  if (typeof s.usage === 'string') return s.usage;
-  if (typeof s.usage === 'number') return formatNum(s.usage) + (s.unit ? ` ${s.unit}` : '');
+  const quantity = s.quantity ?? s.usage;
+  if (typeof quantity === 'string') return quantity;
+  if (typeof quantity === 'number') return formatNum(quantity) + (s.unit ? ` ${s.unit}` : '');
   return '(unspecified)';
 }
 

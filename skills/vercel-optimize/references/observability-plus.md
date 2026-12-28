@@ -21,7 +21,7 @@ Scanner-only mode can still catch traffic-independent code issues, but it cannot
 
 ## User Template
 
-Render this template first, then wait for the user's choice. Replace only `<detail>`. Do not add a preface; the heading is the opening line.
+For usage-only requests, report available scoped usage and stop without this prompt. For a broader audit, share any available usage separately, then render this template and wait for the user's choice. Replace only `<detail>`. Do not add a preface; the heading is the opening line of the prompt.
 
 ```md
 **Per-route metrics are unavailable.**
