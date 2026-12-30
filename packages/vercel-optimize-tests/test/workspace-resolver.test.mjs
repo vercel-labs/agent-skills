@@ -1,7 +1,10 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
+
+// Resolver paths are OS-native; compare them in POSIX form so assertions hold on Windows.
+const posix = (p) => p.split(sep).join('/');
 import { tmpdir } from 'node:os';
 import {
   detectMonorepoRoot,
@@ -209,11 +212,11 @@ test('resolveWorkspaceImports: returns workspace-resolved files only', async () 
   const filePath = join(scratch, 'apps', 'fixture-site', 'app', 'page.tsx');
   const out = await resolveWorkspaceImports(filePath, resolve);
   assert.ok(out.length >= 5);
-  assert.ok(out.some((p) => p.endsWith('components/pages/homepage/index.ts')));
-  assert.ok(out.some((p) => p.endsWith('components/pages/homepage/barrel-1.ts')));
-  assert.ok(out.some((p) => p.endsWith('components/pages/homepage/barrel-2.ts')));
-  assert.ok(out.some((p) => p.endsWith('components/pages/homepage/homepage.tsx')));
-  assert.ok(out.some((p) => p.endsWith('lib/utilities/event-for-hero.ts')));
+  assert.ok(out.some((p) => posix(p).endsWith('components/pages/homepage/index.ts')));
+  assert.ok(out.some((p) => posix(p).endsWith('components/pages/homepage/barrel-1.ts')));
+  assert.ok(out.some((p) => posix(p).endsWith('components/pages/homepage/barrel-2.ts')));
+  assert.ok(out.some((p) => posix(p).endsWith('components/pages/homepage/homepage.tsx')));
+  assert.ok(out.some((p) => posix(p).endsWith('lib/utilities/event-for-hero.ts')));
 });
 
 test('resolveWorkspaceImports: follows pure barrels to depth 3', async () => {
@@ -222,7 +225,7 @@ test('resolveWorkspaceImports: follows pure barrels to depth 3', async () => {
   const filePath = join(scratch, 'apps', 'fixture-site', 'app', 'pure-barrel.tsx');
   await writeFile(filePath, "import { Homepage } from '@acme/content-kit/components/homepage';\n");
   const out = await resolveWorkspaceImports(filePath, resolve);
-  assert.ok(out.some((p) => p.endsWith('components/pages/homepage/homepage.tsx')));
+  assert.ok(out.some((p) => posix(p).endsWith('components/pages/homepage/homepage.tsx')));
 });
 
 test('resolveWorkspaceImports: stops pure barrel traversal after depth 3', async () => {
@@ -236,8 +239,8 @@ test('resolveWorkspaceImports: stops pure barrel traversal after depth 3', async
     }
     return resolve(specifier);
   });
-  assert.ok(out.some((p) => p.endsWith('components/pages/homepage/too-deep-3.ts')));
-  assert.ok(!out.some((p) => p.endsWith('components/pages/homepage/too-deep-leaf.tsx')));
+  assert.ok(out.some((p) => posix(p).endsWith('components/pages/homepage/too-deep-3.ts')));
+  assert.ok(!out.some((p) => posix(p).endsWith('components/pages/homepage/too-deep-leaf.tsx')));
 });
 
 test('resolveWorkspaceImports: does not recurse mixed barrels', async () => {
@@ -246,8 +249,8 @@ test('resolveWorkspaceImports: does not recurse mixed barrels', async () => {
   const filePath = join(scratch, 'apps', 'fixture-site', 'app', 'mixed.tsx');
   await writeFile(filePath, "import { MixedLeaf } from '@acme/content-kit/components/mixed';\n");
   const out = await resolveWorkspaceImports(filePath, resolve);
-  assert.ok(out.some((p) => p.endsWith('components/pages/mixed/index.ts')));
-  assert.ok(!out.some((p) => p.endsWith('components/pages/mixed/mixed-leaf.tsx')));
+  assert.ok(out.some((p) => posix(p).endsWith('components/pages/mixed/index.ts')));
+  assert.ok(!out.some((p) => posix(p).endsWith('components/pages/mixed/mixed-leaf.tsx')));
 });
 
 test('resolveWorkspaceImports: avoids cycles in barrel exports', async () => {
@@ -256,8 +259,8 @@ test('resolveWorkspaceImports: avoids cycles in barrel exports', async () => {
   const filePath = join(scratch, 'apps', 'fixture-site', 'app', 'cycle.tsx');
   await writeFile(filePath, "import '@acme/content-kit/components/cycle';\n");
   const out = await resolveWorkspaceImports(filePath, resolve);
-  assert.equal(out.filter((p) => p.endsWith('components/pages/cycle/a.ts')).length, 1);
-  assert.equal(out.filter((p) => p.endsWith('components/pages/cycle/b.ts')).length, 1);
+  assert.equal(out.filter((p) => posix(p).endsWith('components/pages/cycle/a.ts')).length, 1);
+  assert.equal(out.filter((p) => posix(p).endsWith('components/pages/cycle/b.ts')).length, 1);
 });
 
 test('resolveWorkspaceImports: suffix fan-out follows matching files to depth 2', async () => {
@@ -266,10 +269,10 @@ test('resolveWorkspaceImports: suffix fan-out follows matching files to depth 2'
   const filePath = join(scratch, 'apps', 'fixture-site', 'app', 'data.tsx');
   await writeFile(filePath, "import '@acme/content-kit/data-entry';\n");
   const out = await resolveWorkspaceImports(filePath, resolve, { perSpecifierCap: 10 });
-  assert.ok(out.some((p) => p.endsWith('lib/data/data.ts')));
-  assert.ok(out.some((p) => p.endsWith('lib/data/fetch.ts')));
-  assert.ok(out.some((p) => p.endsWith('lib/data/service.ts')));
-  assert.ok(!out.some((p) => p.endsWith('lib/data/metadata.ts')));
+  assert.ok(out.some((p) => posix(p).endsWith('lib/data/data.ts')));
+  assert.ok(out.some((p) => posix(p).endsWith('lib/data/fetch.ts')));
+  assert.ok(out.some((p) => posix(p).endsWith('lib/data/service.ts')));
+  assert.ok(!out.some((p) => posix(p).endsWith('lib/data/metadata.ts')));
 });
 
 test('resolveWorkspaceImports: per-specifier cap limits fan-out additions to 3', async () => {
@@ -279,7 +282,7 @@ test('resolveWorkspaceImports: per-specifier cap limits fan-out additions to 3',
   await writeFile(filePath, "import '@acme/content-kit/data-capped';\n");
   const out = await resolveWorkspaceImports(filePath, resolve);
   assert.deepEqual(
-    out.map((p) => p.replace(scratch + '/', '')),
+    out.map((p) => posix(p).replace(posix(scratch) + '/', '')),
     [
       'packages/content-kit/lib/capped/data.ts',
       'packages/content-kit/lib/capped/actions.ts',
@@ -295,7 +298,7 @@ test('resolveWorkspaceImports: resolves relative directory imports', async () =>
   const filePath = join(scratch, 'apps', 'fixture-site', 'app', 'data-dir.tsx');
   await writeFile(filePath, "import '@acme/content-kit/data-entry';\n");
   const out = await resolveWorkspaceImports(filePath, resolve, { perSpecifierCap: 10, suffixFanoutDepth: 3 });
-  assert.ok(out.some((p) => p.endsWith('lib/data/server/index.ts')));
+  assert.ok(out.some((p) => posix(p).endsWith('lib/data/server/index.ts')));
 });
 
 test('resolveWorkspaceImports: name-aware barrel fan-out handles large component barrels', async () => {
@@ -304,10 +307,10 @@ test('resolveWorkspaceImports: name-aware barrel fan-out handles large component
   const filePath = join(scratch, 'apps', 'fixture-site', 'app', 'layout.tsx');
   await writeFile(filePath, "import { SharedLayout, ForceTransparentHeader, sharedGenerateMetadata } from '@acme/content-kit/components';\n");
   const out = await resolveWorkspaceImports(filePath, resolve);
-  assert.ok(out.some((p) => p.endsWith('components/index.ts')));
-  assert.ok(out.some((p) => p.endsWith('components/shared-layout.tsx')));
-  assert.ok(out.some((p) => p.endsWith('components/force-transparent-header.tsx')));
-  assert.ok(!out.some((p) => p.endsWith('components/arrow-back-link.tsx')));
+  assert.ok(out.some((p) => posix(p).endsWith('components/index.ts')));
+  assert.ok(out.some((p) => posix(p).endsWith('components/shared-layout.tsx')));
+  assert.ok(out.some((p) => posix(p).endsWith('components/force-transparent-header.tsx')));
+  assert.ok(!out.some((p) => posix(p).endsWith('components/arrow-back-link.tsx')));
 });
 
 test('resolveWorkspaceImports: empty array when file not readable', async () => {

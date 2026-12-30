@@ -1,7 +1,7 @@
 // Sub-agent investigation brief — the entire prompt the sub-agent sees.
 // Constraints: target ≤ 12 KB per brief; deterministic (same input → byte-identical output, modulo generatedAt).
 
-import { isAbsolute, join, normalize, relative } from 'node:path';
+import { isAbsolute, join, normalize, relative, sep } from 'node:path';
 import { loadLibrary, matchesFrameworkVersion } from './citations.mjs';
 import { deriveProjectFacts } from './project-facts.mjs';
 import { renderSupportTopics } from './support-topics.mjs';
@@ -150,28 +150,33 @@ function uniq(xs) { return Array.from(new Set(xs)); }
 function briefRoots(signals) {
   const codebase = signals?.codebase ?? {};
   const appRoot = typeof codebase.rootDir === 'string' && codebase.rootDir.length > 0
-    ? normalize(codebase.rootDir)
+    ? posixNormalize(codebase.rootDir)
     : null;
   const repoRoot = typeof codebase.monorepoRoot === 'string' && codebase.monorepoRoot.length > 0
-    ? normalize(codebase.monorepoRoot)
+    ? posixNormalize(codebase.monorepoRoot)
     : appRoot;
   return { appRoot, repoRoot };
 }
 
+// Brief paths are shown to the sub-agent; keep them POSIX-style on every platform.
+function posixNormalize(p) {
+  return normalize(p).split(sep).join('/');
+}
+
 function absoluteBriefPath(file, roots) {
   if (typeof file !== 'string' || file.length === 0) return null;
-  if (isAbsolute(file)) return normalize(file);
+  if (isAbsolute(file)) return posixNormalize(file);
   const base = isRepoRelativePath(file) ? roots.repoRoot : roots.appRoot;
-  return base ? normalize(join(base, file)) : null;
+  return base ? posixNormalize(join(base, file)) : null;
 }
 
 function repoRelativeBriefPath(file, roots) {
   if (typeof file !== 'string' || file.length === 0) return null;
-  const normalized = normalize(file);
+  const normalized = posixNormalize(file);
   if (isRepoRelativePath(normalized)) return normalized;
   const abs = absoluteBriefPath(file, roots);
   if (!abs || !roots.repoRoot) return normalized;
-  const rel = normalize(relative(roots.repoRoot, abs));
+  const rel = posixNormalize(relative(roots.repoRoot, abs));
   return rel.startsWith('..') ? normalized : rel;
 }
 

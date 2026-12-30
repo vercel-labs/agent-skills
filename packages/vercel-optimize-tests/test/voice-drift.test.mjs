@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { dirname, join } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 import { buildBrief } from '../../../skills/vercel-optimize/lib/investigation-brief.mjs';
 import { renderReport } from '../../../skills/vercel-optimize/lib/render-report.mjs';
 
@@ -21,9 +21,10 @@ async function readAllMarkdown(dir) {
     if (!entry.isFile()) continue;
     if (!entry.name.endsWith('.md')) continue;
     const path = join(entry.parentPath ?? entry.path ?? dir, entry.name);
-    if (/node_modules|\/test\//.test(path)) continue;
+    const posixPath = path.split(sep).join('/');
+    if (/node_modules|\/test\//.test(posixPath)) continue;
     // voice.md documents the term to ban it.
-    if (path.endsWith('/references/voice.md')) continue;
+    if (posixPath.endsWith('/references/voice.md')) continue;
     out.push(path);
   }
   return out;

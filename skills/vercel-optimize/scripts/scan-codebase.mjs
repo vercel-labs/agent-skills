@@ -4,7 +4,7 @@
 // into lib/scanners/ + the barrel; this file is closed for modification.
 
 import { readdir, readFile } from 'node:fs/promises';
-import { join, relative } from 'node:path';
+import { join, relative, sep } from 'node:path';
 import { scanners } from '../lib/scanners/index.mjs';
 import { detectStack } from '../lib/vercel.mjs';
 import {
@@ -106,7 +106,7 @@ async function enrichRoutesWithWorkspaceImports(routes, scanRootDir, resolver, m
     // Paths must be relative to the monorepo root so they align between signals + verifier.
     r.workspaceImports = resolved
       .slice(0, WORKSPACE_IMPORT_LIMIT_PER_ROUTE)
-      .map((abs) => relative(monorepoRoot, abs));
+      .map((abs) => relative(monorepoRoot, abs).split(sep).join('/'));
   }
 }
 
@@ -115,7 +115,7 @@ async function collectFiles(root) {
   const out = [];
   for (const e of entries) {
     if (!e.isFile()) continue;
-    const segments = (e.parentPath ?? e.path ?? root).split('/');
+    const segments = (e.parentPath ?? e.path ?? root).split(/[\\/]/);
     if (segments.some((s) => SKIP_DIRS.has(s))) continue;
     if (SKIP_FILE_PATTERNS.some((re) => re.test(e.name))) continue;
     if (!/\.(tsx?|jsx?|mjs|cjs|html|svelte|astro|vue|json)$/.test(e.name)) continue;
@@ -155,11 +155,11 @@ async function enumerateRoutes(root) {
   const routes = [];
   for (const e of entries) {
     if (!e.isFile()) continue;
-    const segments = (e.parentPath ?? e.path ?? root).split('/');
+    const segments = (e.parentPath ?? e.path ?? root).split(/[\\/]/);
     if (segments.some((s) => SKIP_DIRS.has(s))) continue;
 
     const full = join(e.parentPath ?? e.path ?? root, e.name);
-    const rel = relative(root, full);
+    const rel = relative(root, full).split(sep).join('/');
 
     // App Router: route groups ((name)), parallel routes (@slot), private folders
     // (_name), and the top-level page.tsx (no path segment) all need explicit handling.

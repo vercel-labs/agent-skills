@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { mirrorFakeVercelForWindows, withBinOnPath } from './support/fake-vercel.mjs';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -38,10 +39,11 @@ echo "unexpected vercel call: $*" >&2
 exit 66
 `, 'utf-8');
     await chmod(fakeVercel, 0o755);
+    await mirrorFakeVercelForWindows(bin, fakeVercel);
 
     const { stdout, stderr } = await exec('node', [COLLECT], {
       cwd: scratch,
-      env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+      env: { ...process.env, PATH: `${withBinOnPath(bin)}` },
       maxBuffer: 8 * 1024 * 1024,
     });
     const out = JSON.parse(stdout);
@@ -121,10 +123,11 @@ process.stderr.write('unexpected vercel call: ' + args.join(' ') + '\\n');
 process.exit(66);
 `, 'utf-8');
     await chmod(fakeVercel, 0o755);
+    await mirrorFakeVercelForWindows(bin, fakeVercel);
 
     const { stdout, stderr } = await exec('node', [COLLECT, '--continue-without-observability'], {
       cwd: scratch,
-      env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+      env: { ...process.env, PATH: `${withBinOnPath(bin)}` },
       maxBuffer: 8 * 1024 * 1024,
     });
     const out = JSON.parse(stdout);
@@ -223,10 +226,11 @@ process.stderr.write('unexpected vercel call: ' + args.join(' ') + '\\n');
 process.exit(66);
 `, 'utf-8');
     await chmod(fakeVercel, 0o755);
+    await mirrorFakeVercelForWindows(bin, fakeVercel);
 
     const { stdout, stderr } = await exec('node', [COLLECT], {
       cwd: scratch,
-      env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+      env: { ...process.env, PATH: `${withBinOnPath(bin)}` },
       maxBuffer: 8 * 1024 * 1024,
     });
     const out = JSON.parse(stdout);
@@ -298,12 +302,13 @@ process.stderr.write('unexpected vercel call: ' + args.join(' ') + '\\n');
 process.exit(66);
 `, 'utf-8');
     await chmod(fakeVercel, 0o755);
+    await mirrorFakeVercelForWindows(bin, fakeVercel);
 
     let err;
     try {
       await exec('node', [COLLECT], {
         cwd: scratch,
-        env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+        env: { ...process.env, PATH: `${withBinOnPath(bin)}` },
         maxBuffer: 8 * 1024 * 1024,
       });
     } catch (e) {
@@ -408,10 +413,11 @@ process.stderr.write('unexpected vercel call: ' + args.join(' ') + '\\n');
 process.exit(66);
 `, 'utf-8');
     await chmod(fakeVercel, 0o755);
+    await mirrorFakeVercelForWindows(bin, fakeVercel);
 
     const { stdout, stderr } = await exec('node', [COLLECT, '--continue-without-observability'], {
       cwd: scratch,
-      env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+      env: { ...process.env, PATH: `${withBinOnPath(bin)}` },
       maxBuffer: 8 * 1024 * 1024,
     });
     const out = JSON.parse(stdout);
@@ -462,12 +468,13 @@ process.stderr.write('unexpected vercel call: ' + args.join(' ') + '\\n');
 process.exit(66);
 `, 'utf-8');
     await chmod(fakeVercel, 0o755);
+    await mirrorFakeVercelForWindows(bin, fakeVercel);
 
     let err;
     try {
       await exec('node', [COLLECT, '--continue-without-observability'], {
         cwd: scratch,
-        env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+        env: { ...process.env, PATH: `${withBinOnPath(bin)}` },
         maxBuffer: 8 * 1024 * 1024,
       });
     } catch (e) {
@@ -511,12 +518,13 @@ process.stderr.write('unexpected vercel call: ' + args.join(' ') + '\\n');
 process.exit(66);
 `, 'utf-8');
     await chmod(fakeVercel, 0o755);
+    await mirrorFakeVercelForWindows(bin, fakeVercel);
 
     let err;
     try {
       await exec('node', [COLLECT], {
         cwd: scratch,
-        env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+        env: { ...process.env, PATH: `${withBinOnPath(bin)}` },
         maxBuffer: 8 * 1024 * 1024,
       });
     } catch (e) {
@@ -612,10 +620,11 @@ process.stderr.write('unexpected vercel call: ' + args.join(' ') + '\\n');
 process.exit(66);
 `, 'utf-8');
     await chmod(fakeVercel, 0o755);
+    await mirrorFakeVercelForWindows(bin, fakeVercel);
 
     const { stdout, stderr } = await exec('node', [COLLECT, 'prj_second', '--continue-without-observability'], {
       cwd: scratch,
-      env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+      env: { ...process.env, PATH: `${withBinOnPath(bin)}` },
       maxBuffer: 8 * 1024 * 1024,
     });
     const out = JSON.parse(stdout);
