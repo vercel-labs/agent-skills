@@ -120,7 +120,8 @@ export function parseSupportTopic(raw, path = '<memory>') {
 }
 
 function splitFrontmatter(raw, path) {
-  const text = String(raw ?? '');
+  // Checked-in topics can carry CRLF line endings (Windows checkouts with autocrlf).
+  const text = String(raw ?? '').replace(/\r\n/g, '\n');
   if (!text.startsWith('---\n')) {
     throw new Error(`${path}: support topic must start with --- frontmatter`);
   }

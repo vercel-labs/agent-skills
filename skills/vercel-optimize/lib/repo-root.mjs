@@ -43,17 +43,23 @@ export async function detectRepoRoot(probeFile, startDir, maxDepth = 10) {
 export function deriveRootFromSignals(signals, cwd = process.cwd()) {
   const dir = signals?.project?.rootDirectory;
   if (!dir || typeof dir !== 'string') return null;
-  const offset = normalize(dir).replace(/^\.\/?/, '').replace(/\/$/, '');
+  // Vercel reports POSIX-style rootDirectory; normalize() would use `\` on Windows.
+  const offset = dir.replace(/\\/g, '/').replace(/^\.\/?/, '').replace(/\/+$/, '');
   if (!offset) return null;
-  const cwdAbs = resolve(cwd);
+  // Work on the path as given, with forward slashes. Resolving here would turn a
+  // POSIX-style cwd into a drive path on Windows and break the suffix match.
+  const rawCwd = String(cwd).replace(/([^\\/])[\\/]+$/, '$1');
+  // Keep the caller's separator style in the returned root (native Windows paths stay `\`).
+  const nativeBackslash = rawCwd.includes('\\') && !rawCwd.includes('/');
+  const cwdAbs = rawCwd.replace(/\\/g, '/');
   // Match `<root>/<offset>` OR `<root>/<offset>/<more>` — orchestrator may run from a subdir.
   const parts = cwdAbs.split('/');
   const offsetParts = offset.split('/');
   for (let start = parts.length - offsetParts.length; start >= 0; start--) {
     const slice = parts.slice(start, start + offsetParts.length).join('/');
     if (slice === offset) {
-      const root = parts.slice(0, start).join('/');
-      return root || '/';
+      const root = parts.slice(0, start).join('/') || '/';
+      return nativeBackslash ? root.replace(/\//g, '\\') : root;
     }
   }
   return null;

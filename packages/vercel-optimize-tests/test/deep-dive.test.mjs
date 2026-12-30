@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { mirrorFakeVercelForWindows, withBinOnPath } from './support/fake-vercel.mjs';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -289,6 +290,7 @@ process.stderr.write('unexpected vercel call: ' + args.join(' ') + '\\n');
 process.exit(66);
 `, 'utf-8');
     await chmod(fakeVercel, 0o755);
+    await mirrorFakeVercelForWindows(bin, fakeVercel);
 
     const { stdout, stderr } = await exec('node', [
       SCRIPT,
@@ -297,7 +299,7 @@ process.exit(66);
       '--cwd',
       scratch,
     ], {
-      env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+      env: { ...process.env, PATH: `${withBinOnPath(bin)}` },
       maxBuffer: 8 * 1024 * 1024,
     });
 
