@@ -14,6 +14,8 @@ import { dirname, join } from 'node:path';
 
 import {
   cliAggregation,
+  cliAggregations,
+  isUnsupportedAggregation,
   summaryFieldCandidates,
   normalizeSummary,
 } from '../../../skills/vercel-optimize/lib/vercel.mjs';
@@ -170,6 +172,157 @@ process.stdout.write(JSON.stringify({ count, bytes, countRows }) + '\\n');
     assert.equal(countCall[countCall.indexOf('-a') + 1], 'count', '*.count queried with -a count');
     assert.ok(bytesCall, 'bytes metric queried');
     assert.equal(bytesCall[bytesCall.indexOf('-a') + 1], 'sum', 'non-count still -a sum');
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+});
+
+test('cliAggregations: count first then logical sum fallback; otherwise single', () => {
+  assert.deepEqual(cliAggregations('vercel.request.count', 'sum'), ['count', 'sum']);
+  assert.deepEqual(cliAggregations('vercel.request.fdt_total_bytes', 'sum'), ['sum']);
+  assert.deepEqual(cliAggregations('vercel.function_invocation.function_duration_ms', 'p95'), ['p95']);
+});
+
+test('isUnsupportedAggregation: only invalid_request with an aggregation issue', () => {
+  assert.equal(isUnsupportedAggregation({
+    ok: false,
+    code: 'invalid_request',
+    issues: [{
+      path: 'metrics.value.aggregation',
+      message: 'Metric "vercel.request.count" does not support aggregation "sum"; supported: count, unique',
+    }],
+  }), true);
+  assert.equal(isUnsupportedAggregation({
+    ok: false,
+    code: 'invalid_request',
+    message: 'Metric "vercel.request.count" does not support aggregation "sum"',
+  }), true);
+  assert.equal(isUnsupportedAggregation({
+    ok: false,
+    code: 'invalid_request',
+    issues: [{ path: 'metrics.value.groupBy', message: 'unsupported group by dimension' }],
+  }), false);
+  assert.equal(isUnsupportedAggregation({ ok: false, code: 'payment_required', message: 'x' }), false);
+  assert.equal(isUnsupportedAggregation({ ok: true }), false);
+});
+
+test('queryMetric: falls back to -a sum when an older CLI rejects -a count', async () => {
+  const scratch = await mkdtemp(join(tmpdir(), 'vo-metric-agg-fallback-'));
+  const bin = join(scratch, 'bin');
+  const argsLog = join(scratch, 'args.jsonl');
+  try {
+    await mkdir(bin, { recursive: true });
+    const fakeVercel = join(bin, 'vercel');
+    await writeFile(fakeVercel, `#!/usr/bin/env node
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+if (process.env.FAKE_VERCEL_ARGS_LOG) {
+  fs.appendFileSync(process.env.FAKE_VERCEL_ARGS_LOG, JSON.stringify(args) + '\\n');
+}
+if (args[0] === 'metrics') {
+  const metric = args[1];
+  const aggIndex = args.indexOf('-a');
+  const aggregation = aggIndex === -1 ? 'sum' : args[aggIndex + 1];
+  if (aggregation === 'count') {
+    process.stdout.write(JSON.stringify({ error: {
+      code: 'invalid_request',
+      message: 'Invalid metrics request',
+      issues: [{
+        path: 'metrics.value.aggregation',
+        message: 'Metric "' + metric + '" does not support aggregation "count"; supported: sum',
+      }],
+    } }) + '\\n');
+    process.exit(1);
+  }
+  const field = metric.replace(/\\./g, '_') + '_' + aggregation;
+  process.stdout.write(JSON.stringify({ summary: [{ route: '/api/orders', [field]: 42 }] }) + '\\n');
+  process.exit(0);
+}
+process.stderr.write('unexpected vercel call: ' + args.join(' ') + '\\n');
+process.exit(66);
+`, 'utf-8');
+    await chmod(fakeVercel, 0o755);
+
+    const driver = join(scratch, 'driver.mjs');
+    await writeFile(driver, `import { queryMetric, normalizeSummary } from ${JSON.stringify(VERCEL_LIB)};
+const r = await queryMetric('vercel.request.count', {
+  aggregation: 'sum',
+  groupBy: ['route'],
+  since: '14d',
+  limit: 5,
+});
+const rows = r.ok ? normalizeSummary(r.data, 'vercel.request.count', 'sum', ['route']) : [];
+process.stdout.write(JSON.stringify({ r, rows }) + '\\n');
+`, 'utf-8');
+
+    const { stdout } = await exec('node', [driver], {
+      env: {
+        ...process.env,
+        PATH: `${bin}:${process.env.PATH}`,
+        FAKE_VERCEL_ARGS_LOG: argsLog,
+      },
+      maxBuffer: 8 * 1024 * 1024,
+    });
+    const out = JSON.parse(stdout);
+    assert.equal(out.r.ok, true, 'fallback query succeeds');
+    assert.deepEqual(out.rows, [{ value: 42, route: '/api/orders' }]);
+
+    const calls = (await readFile(argsLog, 'utf-8'))
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line));
+    assert.equal(calls.length, 2, 'one retry only');
+    assert.equal(calls[0][calls[0].indexOf('-a') + 1], 'count', 'first try: -a count');
+    assert.equal(calls[1][calls[1].indexOf('-a') + 1], 'sum', 'fallback: -a sum');
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+});
+
+test('queryMetric: does not retry on non-aggregation failures', async () => {
+  const scratch = await mkdtemp(join(tmpdir(), 'vo-metric-agg-noretry-'));
+  const bin = join(scratch, 'bin');
+  const argsLog = join(scratch, 'args.jsonl');
+  try {
+    await mkdir(bin, { recursive: true });
+    const fakeVercel = join(bin, 'vercel');
+    await writeFile(fakeVercel, `#!/usr/bin/env node
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+if (process.env.FAKE_VERCEL_ARGS_LOG) {
+  fs.appendFileSync(process.env.FAKE_VERCEL_ARGS_LOG, JSON.stringify(args) + '\\n');
+}
+if (args[0] === 'metrics') {
+  process.stdout.write(JSON.stringify({ error: {
+    code: 'payment_required',
+    message: 'A subscription to Observability Plus is required',
+  } }) + '\\n');
+  process.exit(1);
+}
+process.exit(66);
+`, 'utf-8');
+    await chmod(fakeVercel, 0o755);
+
+    const driver = join(scratch, 'driver.mjs');
+    await writeFile(driver, `import { queryMetric } from ${JSON.stringify(VERCEL_LIB)};
+const r = await queryMetric('vercel.request.count', { aggregation: 'sum', since: '14d', limit: 1 });
+process.stdout.write(JSON.stringify(r) + '\\n');
+`, 'utf-8');
+
+    const { stdout } = await exec('node', [driver], {
+      env: {
+        ...process.env,
+        PATH: `${bin}:${process.env.PATH}`,
+        FAKE_VERCEL_ARGS_LOG: argsLog,
+      },
+      maxBuffer: 8 * 1024 * 1024,
+    });
+    const out = JSON.parse(stdout);
+    assert.equal(out.ok, false);
+    assert.equal(out.code, 'payment_required');
+
+    const calls = (await readFile(argsLog, 'utf-8')).trim().split('\n');
+    assert.equal(calls.length, 1, 'payment_required must not trigger the aggregation fallback');
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }

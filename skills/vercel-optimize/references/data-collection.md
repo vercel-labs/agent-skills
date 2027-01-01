@@ -158,7 +158,7 @@ The skill never crashes the entire collection on a single endpoint failure. Ever
 }
 ```
 
-Field naming rule: the metric ID's dots become underscores, and the aggregation suffix is appended — `vercel.request.count` + `sum` → `vercel_request_count_sum`. On CLI 65+ the `*.count` metrics are requested with `-a count` (the CLI rejects `sum` for them) and come back as `<metric>_count` (`vercel_request_count_count`); `lib/vercel.mjs::normalizeSummary()` flattens `summary[]` into `[{<dim>: v, ..., value: <n>}]` and accepts either field.
+Field naming rule: the metric ID's dots become underscores, and the aggregation suffix is appended — `vercel.request.count` + `sum` → `vercel_request_count_sum`. On CLI 65+ the `*.count` metrics are requested with `-a count` (the CLI rejects `sum` for them) and come back as `<metric>_count` (`vercel_request_count_count`); when an older CLI rejects the translated aggregation (`invalid_request` on `metrics.value.aggregation`), `queryMetric()` retries once with the logical `sum`. `lib/vercel.mjs::normalizeSummary()` flattens `summary[]` into `[{<dim>: v, ..., value: <n>}]` and accepts either field.
 
 ### `vercel metrics schema --format json`
 
