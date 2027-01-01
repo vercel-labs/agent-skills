@@ -331,6 +331,9 @@ export async function runVercelJson(args, opts = {}) {
           code: data.error.code || `EXIT_${exitCode}`,
           message: redactSensitiveText(data.error.message || ''),
           allowedValues: data.error.allowedValues,
+          // Per-issue detail (e.g. "does not support aggregation ..."); needed
+          // to tell a schema mismatch from a billing/auth failure.
+          issues: data.error.issues,
           stderr: safeStderr,
         };
         return isDailyQuotaExceeded(failure)
@@ -494,22 +497,35 @@ export function classifyObservabilityPlusConfiguration(result, { projectId } = {
 
 // Returns `{ok, ...}`. CLI summary defaults to top 10 groups under --group-by; widen via opts.limit.
 export async function queryMetric(metricId, opts = {}) {
-  const args = ['metrics', metricId, '--format', 'json'];
-  if (opts.aggregation) args.push('-a', opts.aggregation);
-  for (const dim of opts.groupBy ?? []) args.push('--group-by', dim);
-  if (opts.filter) args.push('-f', opts.filter);
-  if (opts.since) args.push('--since', opts.since);
-  if (opts.until) args.push('--until', opts.until);
-  if (opts.limit) args.push('--limit', String(opts.limit));
+  const buildArgs = (aggregation) => {
+    const args = ['metrics', metricId, '--format', 'json'];
+    if (aggregation) args.push('-a', aggregation);
+    for (const dim of opts.groupBy ?? []) args.push('--group-by', dim);
+    if (opts.filter) args.push('-f', opts.filter);
+    if (opts.since) args.push('--since', opts.since);
+    if (opts.until) args.push('--until', opts.until);
+    if (opts.limit) args.push('--limit', String(opts.limit));
+    return args;
+  };
+  // CLI 65 wants `count` for *.count metrics; older CLIs may only accept the
+  // logical aggregation, so retry once only when the CLI rejects it.
+  const aggregations = opts.aggregation ? cliAggregations(metricId, opts.aggregation) : [null];
 
   // 3-layer protection: semaphore (8 concurrent) + sliding-window (80/60s) + retryOnRateLimit (3× 60-90s jitter). payment_required is terminal.
   const throttle = getMetricThrottle();
   const onRetry = (attempt, delayMs) => {
     console.error(`[queryMetric] ${metricId} hit RATE_LIMITED; retry ${attempt}/3 after ${(delayMs / 1000).toFixed(0)}s`);
   };
-  return await throttle.run(() =>
-    retryOnRateLimit(() => runVercelJson(scopedArgs(args, opts.scope)), { onRetry })
-  );
+
+  let result = { ok: false, code: 'UNKNOWN' };
+  for (const aggregation of aggregations) {
+    const args = buildArgs(aggregation);
+    result = await throttle.run(() =>
+      retryOnRateLimit(() => runVercelJson(scopedArgs(args, opts.scope)), { onRetry })
+    );
+    if (!isUnsupportedAggregation(result)) return result;
+  }
+  return result;
 }
 
 // Team-owned projects need `?teamId=<orgId>` to avoid current-team drift. User-
@@ -849,13 +865,52 @@ function scopedArgs(args, scope) {
   return [...args, '--scope', scope];
 }
 
+// CLI 65 rejects `-a sum` for `*.count` metrics ("does not support aggregation
+// \"sum\"; supported: count, unique"). The registry keeps `sum` as the logical
+// aggregation (total across groups); the CLI boundary translates it.
+export function cliAggregation(metricId, aggregation) {
+  return aggregation === 'sum' && /\.count$/.test(String(metricId ?? '')) ? 'count' : aggregation;
+}
+
+// Aggregations to try, in order: the CLI-specific one first, then the logical
+// one as a fallback for CLIs that reject the translated value.
+export function cliAggregations(metricId, aggregation) {
+  const cli = cliAggregation(metricId, aggregation);
+  return cli === aggregation ? [aggregation] : [cli, aggregation];
+}
+
+// True when a metrics failure is the CLI rejecting the `-a` value (e.g. CLI 65
+// with `-a sum` on *.count). Schema drift shows up as invalid_request with an
+// issues[] entry on metrics.value.aggregation.
+export function isUnsupportedAggregation(failure) {
+  if (!failure || failure.ok !== false) return false;
+  if (String(failure.code ?? '') !== 'invalid_request') return false;
+  const issues = Array.isArray(failure.issues) ? failure.issues : [];
+  if (issues.some((i) => /aggregation/i.test(`${i?.path ?? ''} ${i?.message ?? ''}`))) return true;
+  return /does not support aggregation/i.test(`${failure.message ?? ''}\n${failure.stderr ?? ''}`);
+}
+
+// Summary row field names for a metric + logical aggregation. CLI <=64 emits
+// `<metric>_sum`; CLI 65 queried with `-a count` emits `<metric>_count`.
+export function summaryFieldCandidates(metricId, aggregation) {
+  const base = String(metricId ?? '').replace(/\./g, '_');
+  const fields = [`${base}_${aggregation}`];
+  const cli = cliAggregation(metricId, aggregation);
+  if (cli !== aggregation) fields.push(`${base}_${cli}`);
+  return fields;
+}
+
 // CLI summary field is `<metric_id_with_underscores>_<aggregation>` (e.g. `vercel_request_count_sum`).
 export function normalizeSummary(metricResponse, metricId, aggregation, groupBy = []) {
   if (!metricResponse || metricResponse.error) return [];
-  const field = `${metricId.replace(/\./g, '_')}_${aggregation}`;
+  const fields = summaryFieldCandidates(metricId, aggregation);
   const rows = Array.isArray(metricResponse.summary) ? metricResponse.summary : [];
+  const pick = (row) => {
+    for (const f of fields) if (row[f] !== undefined) return row[f];
+    return null;
+  };
   return rows.map((row) => {
-    const out = { value: row[field] ?? null };
+    const out = { value: pick(row) };
     for (const dim of groupBy) {
       if (row[dim] !== undefined) out[dim] = row[dim];
     }
