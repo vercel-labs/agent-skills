@@ -495,7 +495,7 @@ export function classifyObservabilityPlusConfiguration(result, { projectId } = {
 // Returns `{ok, ...}`. CLI summary defaults to top 10 groups under --group-by; widen via opts.limit.
 export async function queryMetric(metricId, opts = {}) {
   const args = ['metrics', metricId, '--format', 'json'];
-  if (opts.aggregation) args.push('-a', opts.aggregation);
+  if (opts.aggregation) args.push('-a', cliAggregation(metricId, opts.aggregation));
   for (const dim of opts.groupBy ?? []) args.push('--group-by', dim);
   if (opts.filter) args.push('-f', opts.filter);
   if (opts.since) args.push('--since', opts.since);
@@ -849,13 +849,34 @@ function scopedArgs(args, scope) {
   return [...args, '--scope', scope];
 }
 
+// CLI 65 rejects `-a sum` for `*.count` metrics ("does not support aggregation
+// \"sum\"; supported: count, unique"). The registry keeps `sum` as the logical
+// aggregation (total across groups); the CLI boundary translates it.
+export function cliAggregation(metricId, aggregation) {
+  return aggregation === 'sum' && /\.count$/.test(String(metricId ?? '')) ? 'count' : aggregation;
+}
+
+// Summary row field names for a metric + logical aggregation. CLI <=64 emits
+// `<metric>_sum`; CLI 65 queried with `-a count` emits `<metric>_count`.
+export function summaryFieldCandidates(metricId, aggregation) {
+  const base = String(metricId ?? '').replace(/\./g, '_');
+  const fields = [`${base}_${aggregation}`];
+  const cli = cliAggregation(metricId, aggregation);
+  if (cli !== aggregation) fields.push(`${base}_${cli}`);
+  return fields;
+}
+
 // CLI summary field is `<metric_id_with_underscores>_<aggregation>` (e.g. `vercel_request_count_sum`).
 export function normalizeSummary(metricResponse, metricId, aggregation, groupBy = []) {
   if (!metricResponse || metricResponse.error) return [];
-  const field = `${metricId.replace(/\./g, '_')}_${aggregation}`;
+  const fields = summaryFieldCandidates(metricId, aggregation);
   const rows = Array.isArray(metricResponse.summary) ? metricResponse.summary : [];
+  const pick = (row) => {
+    for (const f of fields) if (row[f] !== undefined) return row[f];
+    return null;
+  };
   return rows.map((row) => {
-    const out = { value: row[field] ?? null };
+    const out = { value: pick(row) };
     for (const dim of groupBy) {
       if (row[dim] !== undefined) out[dim] = row[dim];
     }

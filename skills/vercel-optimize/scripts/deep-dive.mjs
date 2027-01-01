@@ -4,7 +4,7 @@
 // Byte-stable apart from totalWallMs; each CLI query is isolated.
 
 import { readFile } from 'node:fs/promises';
-import { queryMetric, readProjectJson, resolveCommandScope } from '../lib/vercel.mjs';
+import { queryMetric, readProjectJson, resolveCommandScope, summaryFieldCandidates } from '../lib/vercel.mjs';
 import { specsForCandidate, mergeIntoEvidence, SCANNER_KINDS, TIME_WINDOW } from '../lib/deep-dive.mjs';
 
 const SCHEMA_VERSION = '1.0';
@@ -252,15 +252,20 @@ async function resolveDeepDiveCommandScope(merged, link) {
 // to `value` for compactness.
 function normalizeResponse(data, spec) {
   if (!data || !Array.isArray(data.summary)) return { value: null };
-  const field = `${spec.metricId.replace(/\./g, '_')}_${spec.aggregation}`;
+  const fields = summaryFieldCandidates(spec.metricId, spec.aggregation);
+  const pick = (row) => {
+    for (const f of fields) if (row[f] !== undefined) return row[f];
+    return null;
+  };
   if (spec.groupBy.length === 0) {
     const first = data.summary[0];
     if (!first) return { value: null };
-    const v = first[field];
+    const v = pick(first);
     return { value: typeof v === 'number' ? round4(v) : null };
   }
   const rows = data.summary.map((row) => {
-    const out = { value: typeof row[field] === 'number' ? round4(row[field]) : null };
+    const v = pick(row);
+    const out = { value: typeof v === 'number' ? round4(v) : null };
     for (const dim of spec.groupBy) {
       if (row[dim] !== undefined) out[dim] = row[dim];
     }
